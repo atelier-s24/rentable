@@ -5,7 +5,7 @@
 //   de consommation des voitures (ADEME) sont demandés, sans rien envoyer de toi.
 // - Le texte n'est jamais injecté en HTML (éléments créés un par un).
 
-const VERSION = "2.0.0";
+const VERSION = "2.0.1";
 const KEY = "rentable.data";
 const LILLE = { lat: 50.6292, lon: 3.0573 };
 const BULLE_URL = new URL("bulle.html", location.href).href.split("#")[0].split("?")[0];
@@ -423,15 +423,18 @@ let saisieOuverte = false, saisie = { p: "", km: "", min: "" };
 function ecranBulle() {
   const st = R(), adr = adresseBulle(), aJour = data.bulleCopiee === adr, c = cfgBulle();
   const etapes = [
-    ["Crée le raccourci", "Ouvre l'appli Raccourcis, touche +, nomme-le « Rentable »."],
-    ["Action 1", "« Prendre une capture d'écran »."],
-    ["Action 2", "« Extraire le texte de l'image » (entrée : Capture d'écran)."],
-    ["Action 3", "« Encoder en URL » (entrée : Texte)."],
-    ["Action 4", "« URL » : colle ton adresse de bulle (bouton « Copier l'adresse » ci-dessus), puis ajoute juste après la variable « Texte encodé »."],
-    ["Action 5", "« Afficher la page web » (entrée : URL)."],
-    ["Branche la bulle", "Réglages de l'iPhone › Accessibilité › Toucher › AssistiveTouch › Simple toucher › Rentable."],
-    ["Mode en ligne", "Réglages › Accessibilité › Raccourci Accessibilité › coche AssistiveTouch. Triple-clic sur le bouton latéral = bulle affichée ou cachée."],
+    ["Avant de commencer", "Touche « Copier l'adresse » ci-dessus. Elle reste en mémoire pendant que tu crées le raccourci."],
+    ["Créer le raccourci", "Ouvre l'appli Raccourcis. En bas, onglet « Raccourcis ». Touche + en haut à droite. Touche le titre « Nouveau raccourci » tout en haut › Renommer › tape Rentable › OK."],
+    ["Action 1 : la capture", "Touche la barre « Rechercher des actions » en bas, tape capture, touche « Prendre une capture d'écran ». Un bloc apparaît : rien à régler."],
+    ["Action 2 : lire le texte", "Touche à nouveau la barre de recherche en bas, tape extraire, touche « Extraire le texte de l'image ». Le bloc affiche « Extraire le texte de Capture d'écran » : c'est bon, rien à changer."],
+    ["Action 3 : préparer le texte", "Recherche encoder, touche « Encoder en URL ». Le mot bleu dans le bloc doit être « Texte ». Sinon, touche le mot bleu et choisis « Texte »."],
+    ["Action 4 : l'adresse", "Recherche URL, touche l'action qui s'appelle simplement « URL ». Touche le champ gris du bloc, appui long › Coller : l'adresse finit par « &t= ». Laisse le curseur juste après « &t= », puis dans la barre au-dessus du clavier touche la variable « Texte encodé en URL » (le nom peut varier un peu selon iOS). Une petite bulle bleue s'ajoute au bout de l'adresse."],
+    ["Action 5 : afficher le verdict", "Recherche afficher la page, touche « Afficher la page web ». Le bloc affiche « Afficher la page web à URL » : rien à changer. Touche OK en haut à droite : le raccourci est enregistré."],
+    ["Premier essai", "Touche le raccourci Rentable dans la liste. iOS demande des autorisations : touche « Toujours autoriser » à chaque fois. Le verdict dira « Offre non lue » (il a lu l'écran de Raccourcis) : c'est normal, ça marche."],
+    ["Brancher la bulle", "Réglages de l'iPhone › Accessibilité › Toucher › AssistiveTouch › active AssistiveTouch : une bulle grise apparaît. Dans le même écran, « Actions personnalisées » › « Simple toucher » › descends jusqu'à « Raccourcis » › choisis Rentable."],
+    ["Mode en ligne", "Réglages › Accessibilité › tout en bas « Raccourci Accessibilité » › coche AssistiveTouch. Désormais : triple-clic sur le bouton latéral = bulle affichée (en ligne) ou cachée (hors ligne)."],
   ];
+
   return h("main", { class: "screen" },
     h("h1", { class: "titre" }, "La bulle"),
     h("p", { class: "intro" }, "Quand une offre Uber s'affiche, touche la bulle : en 2 secondes, le verdict apparaît par-dessus Uber, sans rien taper. Ferme-le avec « OK » et accepte ou refuse dans Uber."),
@@ -444,7 +447,7 @@ function ecranBulle() {
       h("button", { class: "btn go", onclick: async () => { if (await copier(adr)) { data.bulleCopiee = adr; sauver(); afficher(); } } }, "Copier l'adresse"),
       data.bulleCopiee && !aJour ? h("p", { class: "alerte" }, "Tu as changé de véhicule ou de réglages : recopie l'adresse dans l'action 4 du raccourci.") : null,
       h("button", { class: "btn", onclick: () => { location.href = adr + encodeURIComponent("Livraison\n7,20 €\n22 min (5,1 km) au total\nBurger King"); } }, "Voir un exemple de verdict")),
-    carte(h("h2", {}, "Installer la bulle (une seule fois, 5 min)"),
+    carte(h("h2", {}, "Installer la bulle (une seule fois, 10 min)"),
       h("ol", { class: "etapes" }, etapes.map(([t, d]) => h("li", {}, h("strong", {}, t), h("br"), h("span", { class: "muted" }, d))))),
     carte(h("h2", {}, "Bon à savoir"),
       note("Uber sous-estime souvent la durée (bouchons, attente au restaurant) : la bulle ajoute ta marge (+" + nb(st.marge, 0) + " %, réglable dans Réglages)."),
