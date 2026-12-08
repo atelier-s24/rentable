@@ -29,7 +29,7 @@ egal("prix mini 8 km", C.prixMini(8, 34, "vae", st), 11.43);
 const e2 = C.evaluer({ p: 6.5, km: 3, min: 15 }, "vae", st, 2);
 egal("R corrigé x2", e2.R, 19.73 / 2, 0.01);
 // Voiture : 6,5 L à 1,95 € + 0,15 €/km d'usure.
-egal("coût km voiture", C.coutKm("voiture", st), 6.5 * 1.95 / 100 + 0.15);
+egal("coût km Clio IV dCi", C.coutKm("voiture", st), 5.5 * 2.00 / 100 + 0.12);
 // Lecture d'un texte d'offre.
 const t = C.lireTexteOffre("Livraison\n6,48 €\nInclut le pourboire estimé\n18 min (4,2 km) au total\nMcDonald's");
 egal("texte prix", t.p, 6.48); egal("texte km", t.km, 4.2); egal("texte min", t.min, 18);
@@ -47,5 +47,16 @@ const mar = C.estimerMoment(new Date(2026, 11, 8, 23, 30), "vae", st, null, null
 const nuit = C.estimerMoment(new Date(2026, 11, 9, 3, 0), "vae", st, null, null, 1);
 same("vendredi > mardi", ven.netH > mar.netH, true); same("3h = non", nuit.niveau, "non");
 console.log("vendredi 20h", ven.netH.toFixed(2), ven.niveau, "| mardi 23h30", mar.netH.toFixed(2), mar.niveau, "| 3h", nuit.netH.toFixed(2));
+// Bulle : même verdict que l'écran, marge de durée comprise.
+const vb = C.verdictBulle(6.5, 3, 15, { u: 21.2, ck: 0.063, s: 10, f: 1 });
+egal("bulle N", vb.N, 4.93); egal("bulle R", vb.R, 19.73); same("bulle verdict", vb.verdict, "ok");
+const vb2 = C.verdictBulle(6.5, 3, 15, { u: 21.2, ck: 0.063, s: 10, f: 1.2 });
+egal("bulle R marge 20 %", vb2.R, 19.73 / 1.2, 0.01);
+// Soirée : 3 h en ligne, 45 € versés, 30 km en Clio IV dCi.
+const soir = { id: "s", veh: "voiture", debut: base, fin: base + 3 * 3600000, pauses: [], gains: 45, km: 30 };
+const ns = C.netSoiree(soir, st, Date.now());
+egal("soirée net", ns.net, 45 - 45 * 0.212 - 30 * C.coutKm("voiture", st) - 3 * 100 / 100);
+const bs = C.bilanSoirees([soir], st, Date.now()); egal("bilan soirées net/h", bs.netH, ns.net / 3);
+const ph = C.netParHeure([soir], st, Date.now()); egal("net par heure 21h", ph[21].netH, ns.net / 3, 0.01);
 console.log(ok + " tests réussis, " + ko + " échec(s)");
 process.exit(ko ? 1 : 0);

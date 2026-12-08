@@ -35,48 +35,51 @@ const REGLAGES_DEFAUT = {
   domicile: "centre",
   velo: { usure: 0.04, fixe: 40, vitesse: 13 },
   vae: { usure: 0.06, kwh: 1.2, prixKwh: 0.25, fixe: 130, vitesse: 16 },
-  voiture: { modele: "autre", carbu: "essence", conso: 6.5, prixL: 1.95, prixKwh: 0.30, usure: 0.15, fixe: 100, vitesse: 18 },
+  voiture: { modele: "clio4-dci90", nom: "Renault Clio IV 1.5 dCi 90", carbu: "diesel", conso: 5.5, prixL: 2.00, prixKwh: 0.30, usure: 0.12, fixe: 100, vitesse: 18, prixDate: 0 },
+  marge: 20,          // % ajoutés à la durée annoncée par Uber (bouchons, attente au restaurant) : supposition, réglable
 };
 
 // Consommation en ville : estimations à remplacer par ta conso réelle (ordinateur de bord).
 // Essence, diesel, hybride et GPL en L/100 km ; électrique en kWh/100 km.
+// Modèles courants, y compris anciens (absents de la base ADEME qui ne liste que les voitures vendues aujourd'hui).
+// Consommation en ville en conduite de livraison : estimations, à remplacer par ta conso réelle (ordinateur de bord).
+// Essence, diesel, hybride et GPL en L/100 km ; électrique en kWh/100 km.
 const MODELES = [
-  ["autre", "Autre (je saisis ma conso)", null, null],
-  ["clio5", "Renault Clio V 1.0 TCe", "essence", 6.3],
-  ["clio-etech", "Renault Clio E-Tech hybride", "hybride", 4.6],
-  ["clio4d", "Renault Clio IV 1.5 dCi", "diesel", 4.9],
+  ["clio4-dci90", "Renault Clio IV 1.5 dCi 90", "diesel", 5.5],
+  ["clio4-dci75", "Renault Clio IV 1.5 dCi 75", "diesel", 5.4],
+  ["clio4-dci110", "Renault Clio IV 1.5 dCi 110", "diesel", 5.7],
+  ["clio4-tce90", "Renault Clio IV 0.9 TCe 90", "essence", 7.0],
+  ["clio3-dci", "Renault Clio III 1.5 dCi", "diesel", 5.8],
+  ["clio5-tce", "Renault Clio V 1.0 TCe", "essence", 6.5],
+  ["clio5-etech", "Renault Clio V E-Tech hybride", "hybride", 4.6],
+  ["megane3-dci", "Renault Mégane III 1.5 dCi", "diesel", 6.0],
+  ["megane4-dci", "Renault Mégane IV 1.5 Blue dCi", "diesel", 5.8],
+  ["captur-dci", "Renault Captur 1.5 dCi", "diesel", 5.9],
   ["twingo3", "Renault Twingo III 1.0", "essence", 6.2],
-  ["captur", "Renault Captur 1.0 TCe", "essence", 7.0],
-  ["megane4d", "Renault Mégane IV 1.5 Blue dCi", "diesel", 5.3],
-  ["p208", "Peugeot 208 1.2 PureTech", "essence", 6.2],
-  ["p208d", "Peugeot 208 1.5 BlueHDi", "diesel", 5.0],
-  ["p308", "Peugeot 308 1.2 PureTech 130", "essence", 6.8],
-  ["p308d", "Peugeot 308 1.5 BlueHDi", "diesel", 5.4],
-  ["p2008", "Peugeot 2008 1.2 PureTech", "essence", 7.0],
-  ["c3", "Citroën C3 1.2 PureTech", "essence", 6.4],
-  ["c4d", "Citroën C4 1.5 BlueHDi", "diesel", 5.4],
-  ["sandero", "Dacia Sandero 1.0 TCe", "essence", 6.4],
-  ["sandero-gpl", "Dacia Sandero 1.0 ECO-G (GPL)", "gpl", 8.0],
-  ["duster", "Dacia Duster 1.0 TCe", "essence", 7.2],
-  ["dusterd", "Dacia Duster 1.5 Blue dCi", "diesel", 5.8],
-  ["yaris", "Toyota Yaris hybride", "hybride", 4.0],
-  ["aygox", "Toyota Aygo X 1.0", "essence", 5.4],
-  ["chr", "Toyota C-HR hybride", "hybride", 5.0],
-  ["polo", "Volkswagen Polo 1.0 TSI", "essence", 6.3],
-  ["golf8", "Volkswagen Golf 8 1.5 TSI", "essence", 6.9],
-  ["golf7d", "Volkswagen Golf 7 2.0 TDI", "diesel", 5.6],
-  ["corsa", "Opel Corsa F 1.2", "essence", 6.2],
-  ["fiesta", "Ford Fiesta 1.0 EcoBoost", "essence", 6.2],
-  ["fiat500", "Fiat 500 1.0 hybrid", "hybride", 5.6],
-  ["panda", "Fiat Panda 1.0 hybrid", "hybride", 5.9],
-  ["i10", "Hyundai i10 1.0", "essence", 5.8],
-  ["picanto", "Kia Picanto 1.0", "essence", 5.6],
   ["zoe", "Renault Zoe (électrique)", "electrique", 15],
-  ["r5", "Renault 5 E-Tech (électrique)", "electrique", 14],
-  ["e208", "Peugeot e-208 (électrique)", "electrique", 15],
-  ["spring", "Dacia Spring (électrique)", "electrique", 13],
-  ["model3", "Tesla Model 3 (électrique)", "electrique", 14],
-  ["mg4", "MG4 (électrique)", "electrique", 16],
+  ["p207-hdi", "Peugeot 207 1.4 / 1.6 HDi", "diesel", 5.9],
+  ["p208-hdi", "Peugeot 208 1.6 HDi / BlueHDi", "diesel", 5.3],
+  ["p208-pt", "Peugeot 208 1.2 PureTech", "essence", 6.5],
+  ["p308-hdi", "Peugeot 308 1.6 BlueHDi", "diesel", 5.8],
+  ["p2008-pt", "Peugeot 2008 1.2 PureTech", "essence", 7.0],
+  ["c3-hdi", "Citroën C3 1.4 / 1.6 HDi", "diesel", 5.6],
+  ["c3-pt", "Citroën C3 1.2 PureTech", "essence", 6.6],
+  ["c4-hdi", "Citroën C4 1.6 HDi", "diesel", 6.0],
+  ["sandero-dci", "Dacia Sandero 1.5 dCi", "diesel", 5.4],
+  ["sandero-tce", "Dacia Sandero 1.0 TCe", "essence", 6.6],
+  ["sandero-gpl", "Dacia Sandero 1.0 ECO-G (GPL)", "gpl", 8.0],
+  ["logan-dci", "Dacia Logan 1.5 dCi", "diesel", 5.5],
+  ["duster-dci", "Dacia Duster 1.5 dCi", "diesel", 6.2],
+  ["polo-tdi", "Volkswagen Polo 1.4 / 1.6 TDI", "diesel", 5.5],
+  ["polo-tsi", "Volkswagen Polo 1.0 TSI", "essence", 6.4],
+  ["golf6-tdi", "Volkswagen Golf 6 1.6 TDI", "diesel", 6.0],
+  ["golf7-tdi", "Volkswagen Golf 7 1.6 / 2.0 TDI", "diesel", 5.8],
+  ["corsa-cdti", "Opel Corsa D/E 1.3 CDTI", "diesel", 5.6],
+  ["fiesta-tdci", "Ford Fiesta 1.4 / 1.5 TDCi", "diesel", 5.4],
+  ["yaris-hyb", "Toyota Yaris hybride", "hybride", 4.2],
+  ["auris-hyb", "Toyota Auris hybride", "hybride", 4.8],
+  ["fiat500", "Fiat 500 1.2", "essence", 6.6],
+  ["i20-crdi", "Hyundai i20 1.1 / 1.4 CRDi", "diesel", 5.4],
 ];
 const CARBURANTS = { essence: "Essence (SP95-E10)", diesel: "Diesel (gazole)", hybride: "Hybride essence", gpl: "GPL", e85: "Éthanol E85", electrique: "Électrique" };
 
@@ -161,6 +164,61 @@ function minutesConnecte(s, maintenant) {
   let t = fin - s.debut;
   for (const p of s.pauses || []) t -= (p.fin || fin) - p.debut;
   return Math.max(0, t / 60000);
+}
+
+// Km parcourus par heure connectée, quand tu ne donnes pas ton compteur (supposition).
+const KM_PAR_HEURE = { velo: 8, vae: 10, voiture: 12 };
+
+// Net d'une soirée à partir de ce qu'Uber t'a versé (pourboires compris) et des km.
+function netSoiree(s, st, maintenant) {
+  const minutes = minutesConnecte(s, maintenant), heures = minutes / 60;
+  const gains = s.gains > 0 ? s.gains : 0;
+  const kmEstime = !(s.km > 0);
+  const km = kmEstime ? heures * KM_PAR_HEURE[s.veh] : s.km;
+  const urssaf = gains * st.urssaf / 100;
+  const frais = km * coutKm(s.veh, st);
+  const fixes = fixeParHeure(s.veh, st) * heures;
+  const net = gains - urssaf - frais - fixes;
+  return { minutes, heures, gains, km, kmEstime, urssaf, frais, fixes, net, netH: heures >= 0.25 ? net / heures : null, brutH: heures >= 0.25 ? gains / heures : null };
+}
+function bilanSoirees(sessions, st, maintenant) {
+  const t = { soirees: 0, minutes: 0, gains: 0, km: 0, net: 0, sansGains: 0 };
+  for (const s of sessions) {
+    if (!s.fin) continue;
+    if (!(s.gains > 0)) { t.sansGains++; continue; }
+    const n = netSoiree(s, st, maintenant);
+    t.soirees++; t.minutes += n.minutes; t.gains += n.gains; t.km += n.km; t.net += n.net;
+  }
+  t.heures = t.minutes / 60;
+  t.netH = t.heures >= 0.25 ? t.net / t.heures : null;
+  t.brutH = t.heures >= 0.25 ? t.gains / t.heures : null;
+  return t;
+}
+// Net par heure selon l'heure de la journée : le net de chaque soirée est réparti sur ses minutes connectées.
+function netParHeure(sessions, st, maintenant) {
+  const b = Array.from({ length: 24 }, () => ({ min: 0, net: 0, soirs: new Set() }));
+  for (const s of sessions) {
+    if (!s.fin || !(s.gains > 0)) continue;
+    const n = netSoiree(s, st, maintenant);
+    if (n.minutes < 15) continue;
+    const parMin = n.net / n.minutes;
+    for (let t = s.debut; t < s.fin; t += 60000) {
+      if ((s.pauses || []).some((p) => t >= p.debut && t < (p.fin || s.fin))) continue;
+      const x = b[new Date(t).getHours()]; x.min++; x.net += parMin; x.soirs.add(s.id);
+    }
+  }
+  return b.map((x, h) => ({ h, minutes: x.min, soirs: x.soirs.size, netH: x.min >= 15 ? x.net / (x.min / 60) : null }));
+}
+
+// Verdict rapide pour la bulle : u en %, ck en €/km, S en €/h, f = marge sur la durée annoncée (1,2 = +20 %).
+function verdictBulle(p, km, min, cfg) {
+  if (!(p > 0 && km >= 0 && min > 0)) return null;
+  const u = cfg.u / 100, f = cfg.f > 0 ? cfg.f : 1;
+  const T = min * f;
+  const N = p * (1 - u) - cfg.ck * km;
+  const R = N / (T / 60);
+  const verdict = R >= 1.5 * cfg.s ? "ok" : R >= cfg.s ? "lim" : "ko";
+  return { p, km, min, T, N, R, verdict, parKm: km > 0 ? p / km : null, prixMini: ((1.5 * cfg.s * T) / 60 + cfg.ck * km) / (1 - u) };
 }
 
 // Bilan d'une liste de sessions.
@@ -287,6 +345,6 @@ function lireTexteOffre(t) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
+  module.exports = { KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
     coutKm, evaluer, prixMini, facteurDuree, minutesConnecte, bilan, statsParHeure, statsParZone, estimerMoment, zonesMaintenant, lireTexteOffre };
 }
