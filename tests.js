@@ -1,0 +1,51 @@
+// Vérifie les calculs : node tests.js
+"use strict";
+const C = require("./calc.js");
+const st = JSON.parse(JSON.stringify(C.REGLAGES_DEFAUT));
+let ok = 0, ko = 0;
+function egal(nom, obtenu, attendu, tol = 0.006) {
+  if (Math.abs(obtenu - attendu) <= tol) ok++;
+  else { ko++; console.log("ÉCHEC", nom, "obtenu", obtenu, "attendu", attendu); }
+}
+function same(nom, a, b) { if (a === b) ok++; else { ko++; console.log("ÉCHEC", nom, a, "≠", b); } }
+
+// Les 5 exemples de référence du cahier des charges (vélo électrique, URSSAF 21,2 %, S = 10).
+egal("coût km VAE", C.coutKm("vae", st), 0.063);
+const cas = [
+  [{ p: 6.5, km: 3, min: 15 }, 4.93, 19.73, "ok"],
+  [{ p: 4.9, km: 3.5, min: 18 }, 3.64, 12.14, "lim"],
+  [{ p: 4, km: 5, min: 25 }, 2.84, 6.81, "ko"],
+  [{ p: 3, km: 1.2, min: 8 }, 2.29, 17.16, "ok"],
+  [{ p: 7.5, km: 6, min: 25, retKm: 6 }, 5.15, 6.51, "ko"],
+];
+for (const [o, N, R, v] of cas) {
+  const e = C.evaluer(o, "vae", st, 1);
+  egal("N " + o.p, e.N, N); egal("R " + o.p, e.R, R); same("verdict " + o.p, e.verdict, v);
+}
+// Carte des prix minimum (durées de la recherche).
+egal("prix mini 2 km", C.prixMini(2, 12, "vae", st), 3.97);
+egal("prix mini 8 km", C.prixMini(8, 34, "vae", st), 11.43);
+// Correction des durées : une course annoncée 15 min qui en prend 30 divise R par 2.
+const e2 = C.evaluer({ p: 6.5, km: 3, min: 15 }, "vae", st, 2);
+egal("R corrigé x2", e2.R, 19.73 / 2, 0.01);
+// Voiture : 6,5 L à 1,95 € + 0,15 €/km d'usure.
+egal("coût km voiture", C.coutKm("voiture", st), 6.5 * 1.95 / 100 + 0.15);
+// Lecture d'un texte d'offre.
+const t = C.lireTexteOffre("Livraison\n6,48 €\nInclut le pourboire estimé\n18 min (4,2 km) au total\nMcDonald's");
+egal("texte prix", t.p, 6.48); egal("texte km", t.km, 4.2); egal("texte min", t.min, 18);
+// Facteur de durée : 5 courses qui prennent 1,5 fois le temps annoncé.
+const base = new Date(2026, 11, 10, 21, 0).getTime();
+const offres = [0, 1, 2, 3, 4].map((i) => ({ dec: "acc", p: 5, km: 3, min: 10, t: base + i * 30 * 60000, livree: base + i * 30 * 60000 + 15 * 60000 }));
+const fd = C.facteurDuree([{ id: "a", veh: "vae", debut: base, fin: base + 3 * 3600000, pauses: [], offres }], 21);
+egal("facteur durée", fd.f, 1.5);
+// Bilan : 3 h connectées, 5 courses de 5 €.
+const b = C.bilan([{ id: "a", veh: "vae", debut: base, fin: base + 3 * 3600000, pauses: [], offres }], st, Date.now());
+egal("bilan brut", b.brut, 25); egal("bilan heures", b.heures, 3); egal("bilan attente", b.attente, (180 - 50) / 5);
+// Moment : vendredi 20h meilleur que mardi 23h30, et 3h du matin déconseillé.
+const ven = C.estimerMoment(new Date(2026, 11, 11, 20, 0), "vae", st, null, null, 1);
+const mar = C.estimerMoment(new Date(2026, 11, 8, 23, 30), "vae", st, null, null, 1);
+const nuit = C.estimerMoment(new Date(2026, 11, 9, 3, 0), "vae", st, null, null, 1);
+same("vendredi > mardi", ven.netH > mar.netH, true); same("3h = non", nuit.niveau, "non");
+console.log("vendredi 20h", ven.netH.toFixed(2), ven.niveau, "| mardi 23h30", mar.netH.toFixed(2), mar.niveau, "| 3h", nuit.netH.toFixed(2));
+console.log(ok + " tests réussis, " + ko + " échec(s)");
+process.exit(ko ? 1 : 0);

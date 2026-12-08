@@ -1,0 +1,292 @@
+"use strict";
+// Rentable ? : tous les calculs, sans aucun affichage.
+// Ce fichier est chargé par la page (avant app.js) et par tests.js (node) pour vérifier les résultats.
+
+// Chiffres officiels Uber Eats France 2025 (indicateurs publiés par Uber, article L. 1326-3 du code des transports).
+const UBER = {
+  prixMoyen: 4.90,      // € par course, jour comme nuit
+  dureeMoy: 13.7,       // minutes par course
+  attenteMoy: 14.1,     // minutes d'attente entre deux courses, en moyenne
+  attenteJour: 13.3,    // 6h-22h
+  attenteNuit: 17.2,    // 22h-6h
+  attenteSemaine: 14.9, // lundi-vendredi
+  attenteWE: 12.3,      // samedi-dimanche
+  garantie: 19,         // € brut par heure d'activité (depuis le 1er septembre 2026)
+};
+const KM_MOYEN = 3.4;   // km par course : estimation, pas un chiffre officiel
+const PERIMETRE_KM = 25;
+
+// Demande relative selon l'heure (0 = minuit). Supposition construite sur les pics des repas,
+// calée pour retrouver à peu près les attentes moyennes d'Uber le jour et la nuit.
+const PROFIL_HEURE = [0.85, 0.45, 0.25, 0.2, 0.2, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.85,
+                      1.25, 1.2, 0.6, 0.5, 0.5, 0.6, 0.95, 1.35, 1.35, 1.1, 0.95, 0.85];
+// Selon le jour (0 = dimanche). Supposition : week-end meilleur (attente Uber 12,3 min contre 14,9 en semaine).
+const PROFIL_JOUR = [1.15, 0.85, 0.85, 0.95, 1.0, 1.15, 1.1];
+
+const VEHICULES = { velo: "Vélo", vae: "Vélo électrique", voiture: "Voiture" };
+const VEHICULES_COURT = { velo: "Vélo", vae: "Vélo élec.", voiture: "Voiture" };
+
+const REGLAGES_DEFAUT = {
+  urssaf: 21.2,        // % du chiffre d'affaires (micro-entreprise, livraison)
+  S: 10,               // seuil : € net par heure connectée que tu vises
+  attenteLimite: 10,   // minutes d'attente après lesquelles on accepte une offre LIMITE
+  soireeMorte: 20,     // minutes : deux attentes plus longues après 23h = soirée morte
+  heuresMois: 100,     // heures connectées par mois (pour répartir les frais fixes)
+  domicile: "centre",
+  velo: { usure: 0.04, fixe: 40, vitesse: 13 },
+  vae: { usure: 0.06, kwh: 1.2, prixKwh: 0.25, fixe: 130, vitesse: 16 },
+  voiture: { modele: "autre", carbu: "essence", conso: 6.5, prixL: 1.95, prixKwh: 0.30, usure: 0.15, fixe: 100, vitesse: 18 },
+};
+
+// Consommation en ville : estimations à remplacer par ta conso réelle (ordinateur de bord).
+// Essence, diesel, hybride et GPL en L/100 km ; électrique en kWh/100 km.
+const MODELES = [
+  ["autre", "Autre (je saisis ma conso)", null, null],
+  ["clio5", "Renault Clio V 1.0 TCe", "essence", 6.3],
+  ["clio-etech", "Renault Clio E-Tech hybride", "hybride", 4.6],
+  ["clio4d", "Renault Clio IV 1.5 dCi", "diesel", 4.9],
+  ["twingo3", "Renault Twingo III 1.0", "essence", 6.2],
+  ["captur", "Renault Captur 1.0 TCe", "essence", 7.0],
+  ["megane4d", "Renault Mégane IV 1.5 Blue dCi", "diesel", 5.3],
+  ["p208", "Peugeot 208 1.2 PureTech", "essence", 6.2],
+  ["p208d", "Peugeot 208 1.5 BlueHDi", "diesel", 5.0],
+  ["p308", "Peugeot 308 1.2 PureTech 130", "essence", 6.8],
+  ["p308d", "Peugeot 308 1.5 BlueHDi", "diesel", 5.4],
+  ["p2008", "Peugeot 2008 1.2 PureTech", "essence", 7.0],
+  ["c3", "Citroën C3 1.2 PureTech", "essence", 6.4],
+  ["c4d", "Citroën C4 1.5 BlueHDi", "diesel", 5.4],
+  ["sandero", "Dacia Sandero 1.0 TCe", "essence", 6.4],
+  ["sandero-gpl", "Dacia Sandero 1.0 ECO-G (GPL)", "gpl", 8.0],
+  ["duster", "Dacia Duster 1.0 TCe", "essence", 7.2],
+  ["dusterd", "Dacia Duster 1.5 Blue dCi", "diesel", 5.8],
+  ["yaris", "Toyota Yaris hybride", "hybride", 4.0],
+  ["aygox", "Toyota Aygo X 1.0", "essence", 5.4],
+  ["chr", "Toyota C-HR hybride", "hybride", 5.0],
+  ["polo", "Volkswagen Polo 1.0 TSI", "essence", 6.3],
+  ["golf8", "Volkswagen Golf 8 1.5 TSI", "essence", 6.9],
+  ["golf7d", "Volkswagen Golf 7 2.0 TDI", "diesel", 5.6],
+  ["corsa", "Opel Corsa F 1.2", "essence", 6.2],
+  ["fiesta", "Ford Fiesta 1.0 EcoBoost", "essence", 6.2],
+  ["fiat500", "Fiat 500 1.0 hybrid", "hybride", 5.6],
+  ["panda", "Fiat Panda 1.0 hybrid", "hybride", 5.9],
+  ["i10", "Hyundai i10 1.0", "essence", 5.8],
+  ["picanto", "Kia Picanto 1.0", "essence", 5.6],
+  ["zoe", "Renault Zoe (électrique)", "electrique", 15],
+  ["r5", "Renault 5 E-Tech (électrique)", "electrique", 14],
+  ["e208", "Peugeot e-208 (électrique)", "electrique", 15],
+  ["spring", "Dacia Spring (électrique)", "electrique", 13],
+  ["model3", "Tesla Model 3 (électrique)", "electrique", 14],
+  ["mg4", "MG4 (électrique)", "electrique", 16],
+];
+const CARBURANTS = { essence: "Essence (SP95-E10)", diesel: "Diesel (gazole)", hybride: "Hybride essence", gpl: "GPL", e85: "Éthanol E85", electrique: "Électrique" };
+
+// Zones de Lille et alentours (25 km max). Ce sont des suppositions : aucune donnée publique par quartier.
+// Les heures après minuit s'écrivent 24, 25... (25 = 1h du matin).
+const ZONES = [
+  { id: "centre", nom: "Grand'Place, Rihour, Vieux-Lille", creneaux: [[11.5, 14], [18.5, 22.5]], pourquoi: "Plus forte densité de restaurants", statut: "Source commerciale + supposition" },
+  { id: "solferino", nom: "Solférino, Masséna, Gambetta, Wazemmes", creneaux: [[11.5, 14], [18.5, 25]], pourquoi: "Bars, étudiants, fast-foods ouverts tard", statut: "Supposition" },
+  { id: "republique", nom: "République, rue Nationale", creneaux: [[19, 25]], pourquoi: "Fast-foods et kebabs de nuit, courses courtes", statut: "Supposition" },
+  { id: "euralille", nom: "Euralille, gares", creneaux: [[11.5, 14], [18.5, 22.5]], pourquoi: "Centre commercial et chaînes ; calme après 22h30", statut: "Annuaire + supposition" },
+  { id: "fives", nom: "Fives", creneaux: [[19, 25]], pourquoi: "Fast-foods ouverts tard", statut: "Annuaire + supposition" },
+  { id: "moulins", nom: "Moulins, Vauban (campus)", creneaux: [[11.5, 14], [18.5, 23]], pourquoi: "Étudiants ; creux pendant les vacances", statut: "Supposition" },
+  { id: "vda", nom: "Villeneuve-d'Ascq (V2, Cité scientifique)", creneaux: [[11.5, 14], [18.5, 22]], pourquoi: "Grand campus, moins de livreurs ; distances plus longues", statut: "Supposition" },
+  { id: "madeleine", nom: "La Madeleine, Lambersart, Marcq", creneaux: [[18.5, 21.5]], pourquoi: "Familles, commandes du dîner", statut: "Supposition" },
+  { id: "sud", nom: "Faches, Ronchin, Lezennes", creneaux: [[18.5, 21.5]], pourquoi: "Résidentiel, commandes du dîner ; retour vers le centre", statut: "Supposition" },
+  { id: "autre", nom: "Autre", creneaux: [], pourquoi: "", statut: "" },
+];
+
+const num = (x) => (typeof x === "number" ? x : parseFloat(String(x == null ? "" : x).replace(",", ".")));
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+function coutKm(veh, st) {
+  if (veh === "velo") return st.velo.usure;
+  if (veh === "vae") return st.vae.usure + (st.vae.kwh * st.vae.prixKwh) / 100;
+  const v = st.voiture;
+  const energie = v.carbu === "electrique" ? (v.conso * v.prixKwh) / 100 : (v.conso * v.prixL) / 100;
+  return energie + v.usure;
+}
+const vitesse = (veh, st) => Math.max(5, st[veh].vitesse);
+const fixeParHeure = (veh, st) => st[veh].fixe / Math.max(1, st.heuresMois);
+
+// Verdict d'une offre. Le net marginal N ne compte pas les frais fixes (payés que tu acceptes ou non).
+// R = N par heure de course, comparé à S (ton net par heure connectée, attente comprise).
+function evaluer(o, veh, st, facteur) {
+  const p = num(o.p), km = num(o.km), min = num(o.min), ret = num(o.retKm) || 0;
+  if (!(p > 0 && km >= 0 && min > 0)) return null;
+  const f = facteur > 0 ? facteur : 1;
+  const u = st.urssaf / 100, c = coutKm(veh, st);
+  const minCorr = min * f;
+  const retMin = ret > 0 ? (ret / vitesse(veh, st)) * 60 : 0;
+  const totMin = minCorr + retMin;
+  const kmTot = km + ret;
+  const N = p * (1 - u) - c * kmTot;
+  const R = N / (totMin / 60);
+  const verdict = R >= 1.5 * st.S ? "ok" : R >= st.S ? "lim" : "ko";
+  return {
+    p, km, min, ret, f, minCorr, retMin, totMin, kmTot, N, R, verdict,
+    urssaf: p * u, frais: c * kmTot,
+    poche: N - (fixeParHeure(veh, st) * totMin) / 60,
+    parKm: p / Math.max(0.1, kmTot), parMin: p / min,
+    prixMini: ((1.5 * st.S * totMin) / 60 + c * kmTot) / (1 - u),
+    garantie: (UBER.garantie * minCorr) / 60,
+    horsPerimetre: kmTot > PERIMETRE_KM,
+  };
+}
+
+// Prix minimum pour qu'une offre soit RENTABLE, selon la distance et la durée.
+function prixMini(km, min, veh, st) {
+  const u = st.urssaf / 100, c = coutKm(veh, st);
+  return ((1.5 * st.S * min) / 60 + c * km) / (1 - u);
+}
+
+const mediane = (arr) => { const a = arr.slice().sort((x, y) => x - y); const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+
+// Écart entre la durée annoncée par Uber et la vraie durée (bouton « Livrée »), à cette heure-là si possible.
+function facteurDuree(sessions, heure) {
+  const tous = [];
+  for (const s of sessions) for (const o of s.offres || []) {
+    if (o.dec !== "acc" || !o.livree || !(o.min > 0)) continue;
+    const reel = (o.livree - o.t) / 60000;
+    if (reel > 1 && reel < 180) tous.push({ h: new Date(o.t).getHours(), r: reel / o.min });
+  }
+  const creneau = tous.filter((x) => x.h === heure);
+  const choix = creneau.length >= 3 ? creneau : tous.length >= 5 ? tous : null;
+  if (!choix) return { f: 1, n: tous.length, src: "defaut" };
+  return { f: clamp(mediane(choix.map((x) => x.r)), 0.6, 3), n: choix.length, src: creneau.length >= 3 ? "heure" : "global" };
+}
+
+// Temps connecté d'une session, pauses retirées, en minutes.
+function minutesConnecte(s, maintenant) {
+  const fin = s.fin || maintenant;
+  let t = fin - s.debut;
+  for (const p of s.pauses || []) t -= (p.fin || fin) - p.debut;
+  return Math.max(0, t / 60000);
+}
+
+// Bilan d'une liste de sessions.
+function bilan(sessions, st, maintenant) {
+  let minutes = 0, brut = 0, pourboires = 0, net = 0, minActivite = 0, acc = 0, ref = 0, fixes = 0;
+  for (const s of sessions) {
+    const m = minutesConnecte(s, maintenant);
+    minutes += m;
+    fixes += (fixeParHeure(s.veh, st) * m) / 60;
+    for (const o of s.offres || []) {
+      if (o.dec === "acc") {
+        acc++; brut += o.p; pourboires += o.pourboire || 0; minActivite += o.min;
+        const e = evaluer(o, s.veh, st, 1);
+        if (e) net += e.N + (o.pourboire || 0) * (1 - st.urssaf / 100);
+      } else if (o.dec === "ref") ref++;
+    }
+  }
+  const h = minutes / 60;
+  const netApresFixes = net - fixes;
+  const attente = acc ? Math.max(0, (minutes - minActivite) / acc) : null;
+  const garantieDue = (UBER.garantie * minActivite) / 60;
+  return {
+    minutes, heures: h, brut, pourboires, ca: brut + pourboires, net: netApresFixes, acc, ref,
+    minActivite, attente,
+    // Par heure : seulement après 15 min connectées, sinon le chiffre ne veut rien dire.
+    brutH: h >= 0.25 ? (brut + pourboires) / h : null,
+    netH: h >= 0.25 ? netApresFixes / h : null,
+    tauxAcc: acc + ref ? acc / (acc + ref) : null,
+    offresH: h >= 0.25 ? (acc + ref) / h : null,
+    garantieDue, complement: Math.max(0, garantieDue - brut),
+  };
+}
+
+// Net par heure connectée que tu as réellement fait à une heure donnée de la journée.
+function statsParHeure(sessions, st, maintenant) {
+  const parH = Array.from({ length: 24 }, () => ({ min: 0, net: 0, soirs: new Set() }));
+  for (const s of sessions) {
+    const fin = s.fin || maintenant;
+    const pas = 5 * 60000;
+    for (let t = s.debut; t < fin; t += pas) {
+      if ((s.pauses || []).some((p) => t >= p.debut && t < (p.fin || fin))) continue;
+      const d = new Date(t); const b = parH[d.getHours()];
+      b.min += Math.min(5, (fin - t) / 60000);
+      b.soirs.add(s.id);
+      b.net -= (fixeParHeure(s.veh, st) * Math.min(5, (fin - t) / 60000)) / 60;
+    }
+    for (const o of s.offres || []) if (o.dec === "acc") {
+      const e = evaluer(o, s.veh, st, 1);
+      if (e) parH[new Date(o.t).getHours()].net += e.N + (o.pourboire || 0) * (1 - st.urssaf / 100);
+    }
+  }
+  return parH.map((b, h) => ({ h, minutes: b.min, soirs: b.soirs.size, netH: b.min >= 15 ? b.net / (b.min / 60) : null }));
+}
+
+// Net par heure par zone de départ : chaque course compte son attente avant elle et sa durée.
+function statsParZone(sessions, st) {
+  const z = {};
+  for (const s of sessions) {
+    let repere = s.debut;
+    const offres = (s.offres || []).filter((o) => o.dec === "acc").sort((a, b) => a.t - b.t);
+    for (const o of offres) {
+      const e = evaluer(o, s.veh, st, 1); if (!e) continue;
+      const attente = clamp((o.t - repere) / 60000, 0, 60);
+      const duree = o.livree ? (o.livree - o.t) / 60000 : e.totMin;
+      const k = o.zone || "autre";
+      z[k] = z[k] || { courses: 0, net: 0, min: 0 };
+      z[k].courses++; z[k].net += e.N + (o.pourboire || 0) * (1 - st.urssaf / 100); z[k].min += attente + duree;
+      repere = o.t + duree * 60000;
+    }
+  }
+  for (const k of Object.keys(z)) z[k].netH = z[k].min >= 15 ? z[k].net / (z[k].min / 60) : null;
+  return z;
+}
+
+// Estimation du moment : attente, courses par heure, brut et net par heure connectée.
+// meteo : { pluie (mm), temp (°C), vent (km/h) } ou null. perso : { prixMoyen } ou null.
+function estimerMoment(date, veh, st, meteo, perso, facteur) {
+  const h = date.getHours(), jour = date.getDay();
+  let demande = PROFIL_HEURE[h] * PROFIL_JOUR[jour];
+  // Nuit du vendredi au samedi et du samedi au dimanche : plus de commandes après minuit (supposition).
+  if (h < 2 && (jour === 6 || jour === 0)) demande *= 1.25;
+  if (meteo) {
+    if (meteo.pluie >= 0.3) demande *= 1.15;   // la pluie fait commander (supposition)
+    if (meteo.temp != null && meteo.temp < 3) demande *= 1.05;
+  }
+  const attente = clamp(UBER.attenteMoy / Math.max(0.05, demande), 5, 60);
+  const f = facteur > 0 ? facteur : 1;
+  const coursesH = 60 / (UBER.dureeMoy * f + attente);
+  const prix = perso && perso.prixMoyen ? perso.prixMoyen : UBER.prixMoyen;
+  const brutH = coursesH * prix;
+  const netH = brutH * (1 - st.urssaf / 100) - coursesH * KM_MOYEN * coutKm(veh, st) - fixeParHeure(veh, st);
+  const S = st.S;
+  const niveau = netH >= S ? "top" : netH >= 0.75 * S ? "bon" : netH >= 0.55 * S ? "moyen" : "non";
+  return { h, jour, demande, attente, coursesH, brutH, netH, niveau, score: Math.round(clamp((netH / (1.5 * S)) * 100, 0, 100)) };
+}
+
+// Zones conseillées à cette heure, les meilleures en premier.
+function zonesMaintenant(date, statsZones) {
+  let h = date.getHours() + date.getMinutes() / 60;
+  if (h < 6) h += 24;
+  const res = [];
+  for (const z of ZONES) {
+    if (z.id === "autre") continue;
+    const actif = z.creneaux.some(([a, b]) => h >= a && h < b);
+    const perso = statsZones && statsZones[z.id] && statsZones[z.id].courses >= 3 ? statsZones[z.id] : null;
+    if (!actif && !perso) continue;
+    res.push({ ...z, actif, perso, rang: (perso && perso.netH != null ? perso.netH : 0) + (actif ? 100 : 0) });
+  }
+  return res.sort((a, b) => b.rang - a.rang);
+}
+
+// Lecture d'un texte d'offre (capture lue par le raccourci iPhone). À vérifier à l'écran : c'est une lecture approximative.
+function lireTexteOffre(t) {
+  const s = String(t || "").replace(/ | /g, " ");
+  const prendre = (re) => [...s.matchAll(re)].map((m) => parseFloat((m[1] || m[2]).replace(",", "."))).filter((x) => isFinite(x));
+  const euros = prendre(/(\d{1,3}(?:[.,]\d{1,2})?)\s?€|€\s?(\d{1,3}(?:[.,]\d{1,2})?)/g).filter((x) => x > 0 && x < 150);
+  const kms = prendre(/(\d{1,2}(?:[.,]\d{1,2})?)\s?km\b/gi).filter((x) => x > 0 && x < 80);
+  const mins = prendre(/(\d{1,3})\s?(?:min|mn)\b/gi).filter((x) => x > 0 && x < 240);
+  return {
+    p: euros.length ? Math.max(...euros) : null,
+    km: kms.length ? Math.max(...kms) : null,
+    min: mins.length ? Math.max(...mins) : null,
+  };
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
+    coutKm, evaluer, prixMini, facteurDuree, minutesConnecte, bilan, statsParHeure, statsParZone, estimerMoment, zonesMaintenant, lireTexteOffre };
+}
