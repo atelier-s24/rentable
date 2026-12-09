@@ -5,7 +5,7 @@
 //   de consommation des voitures (ADEME) sont demandés, sans rien envoyer de toi.
 // - Le texte n'est jamais injecté en HTML (éléments créés un par un).
 
-const VERSION = "3.0.0";
+const VERSION = "3.1.0";
 const KEY = "rentable.data";
 const LILLE = { lat: 50.6292, lon: 3.0573 };
 const BULLE_URL = new URL("bulle.html", location.href).href.split("#")[0].split("?")[0];
@@ -85,14 +85,15 @@ const enCours = () => data.sessions.find((s) => !s.fin) || null;
 const enPause = (s) => s && s.pauses.some((p) => !p.fin);
 
 // ---------- Sources en ligne ----------
-let meteo = null, meteoErreur = false, meteoCharge = false;
+let meteo = null, meteoErreur = false, meteoCharge = false, meteoEssai = 0;
 async function chargerMeteo(forcer) {
   try {
     const cache = JSON.parse(localStorage.getItem("rentable.meteo") || "null");
     if (!forcer && cache && Date.now() - cache.t < 15 * 60000) { meteo = cache.m; return; }
   } catch (e) {}
-  if (meteoCharge) return;
-  meteoCharge = true;
+  // Sans réseau : un essai toutes les 2 minutes au plus (sinon l'écran se redessine en boucle et vide la batterie).
+  if (meteoCharge || (!forcer && Date.now() - meteoEssai < 2 * 60000)) return;
+  meteoCharge = true; meteoEssai = Date.now();
   try {
     const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=" + LILLE.lat + "&longitude=" + LILLE.lon +
       "&current=temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&hourly=precipitation_probability&timezone=Europe%2FParis&forecast_days=2",
@@ -345,7 +346,9 @@ function ecranAccueil() {
     h("p", { class: "hero-k" }, majuscule(JOURS[maintenant.getDay()]) + " " + heure(maintenant) + " · " + VEHICULES[veh]),
     h("h1", { class: "hero-t" }, NIVEAUX[niveau][0]),
     h("p", { class: "hero-big num" }, "≈ " + eur(net, 0), h("small", {}, " net / heure")),
-    h("p", { class: "hero-s" }, NIVEAUX[niveau][1]),
+    h("p", { class: "hero-s" }, (niveau === "non" || niveau === "moyen") && !persoOk && est.demande >= 1
+      ? "Il y a des commandes, mais " + (heurePointe(maintenant, veh, false).facteur > 1 ? "les bouchons et " : "") + "tes coûts mangent le gain : n'accepte que ce que la bulle valide."
+      : NIVEAUX[niveau][1]),
     h("p", { class: "hero-src" }, persoOk ? "Ta moyenne réelle à cette heure (" + perso.soirs + " soirées)."
       : "Estimation : moyennes Uber 2025, heure, jour, météo et tes coûts. Attente ≈ " + Math.round(est.attente) + " min entre deux courses.")));
 
@@ -358,6 +361,10 @@ function ecranAccueil() {
       h("span", {}, libelleMeteo(meteo.code) + " à Lille", h("br"), h("span", { class: "muted" }, avis))),
       alerte ? h("p", { class: "alerte" }, alerte) : null));
   } else if (meteoErreur) bloc.push(note("Météo indisponible (pas de réseau ?)."));
+
+  const pointe = heurePointe(maintenant, veh, true);
+  if (pointe.facteur > 1) bloc.push(carte(h("p", { class: "alerte" }, "Heure de pointe : " + (veh === "voiture" ? "en voiture" : "en scooter") + ", le centre-ville peut rallonger tes courses de " + Math.round((pointe.facteur - 1) * 100) + " %."),
+    note("Attends plutôt hors de l'hyper-centre (Moulins, Fives, Vauban, La Madeleine) et touche la bulle : elle compte les bouchons et te dit si la course passe par le centre. Estimation selon l'heure, pas du trafic en direct.")));
 
   const zones = zonesMaintenant(maintenant, null).slice(0, 3);
   const hFrac = maintenant.getHours() + maintenant.getMinutes() / 60;
@@ -462,7 +469,12 @@ function ecranBulle() {
       h("p", { class: "code" }, adr),
       h("button", { class: "btn go", onclick: async () => { if (await copier(adr)) { data.bulleCopiee = adr; data.bulleCfg = cfgDepuisAdresse(adr); sauver(); afficher(); } } }, "Copier l'adresse"),
       data.bulleCfg && !aJour ? h("p", { class: "alerte" }, "Tu as changé de véhicule ou de réglages : copie l'adresse, puis dans le raccourci, 4e bloc, remplace le texte bleu avant « Texte d'URL encodée »." ) : null,
-      h("button", { class: "btn", onclick: () => { location.href = adr + encodeURIComponent("Livraison\n7,20 €\n22 min (5,1 km) au total\nBurger King"); } }, "Voir un exemple de verdict")),
+      h("button", { class: "btn", onclick: () => { location.href = adr + encodeURIComponent("Livraison\n7,20 €\n22 min (5,1 km) au total\nBurger King\n4 Place Rihour, 59000 Lille\nLivraison\n15 rue Pierre Legrand, 59000 Lille"); } }, "Voir un exemple de verdict")),
+    carte(h("h2", {}, "Trajet, Waze et bouchons"),
+      note("Si l'adresse du client est à l'écran quand tu touches la bulle, le verdict affiche son quartier et deux boutons « Waze → restaurant » et « Waze → client »."),
+      note("Uber montre souvent l'adresse complète seulement après acceptation : touche la bulle à ce moment-là pour avoir Waze. Tu peux aussi régler Waze comme GPS dans l'appli Uber (Compte › Paramètres de l'application › Navigation)."),
+      note("Retour à vide : calculé depuis le quartier du client jusqu'à ta base. Choisis ta base en bas de la page de verdict (« Réglages de la bulle »), une seule fois."),
+      note("En voiture, en semaine de 11h45 à 14h et de 16h30 à 19h30, la bulle ajoute des bouchons (+25 %, +50 % si la course touche le centre) et peut baisser le verdict d'un cran. Estimation selon l'heure, pas du trafic en direct.")),
     carte(h("h2", {}, "Installer la bulle (une seule fois, 10 min)"),
       h("ol", { class: "etapes" }, etapes.map(([t, d]) => h("li", {}, h("strong", {}, t), h("br"), h("span", { class: "muted" }, d))))),
     carte(h("h2", {}, "Bon à savoir"),

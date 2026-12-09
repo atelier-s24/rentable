@@ -251,10 +251,13 @@ function verdictBulle(p, km, min, cfg) {
   const pkm = cfg.pkm > 0 ? cfg.pkm : REGLES_DEFAUT[veh];
   const kmax = cfg.kmax > 0 ? cfg.kmax : REGLES_DEFAUT.kmax;
   const pmin = cfg.pmin >= 0 && cfg.pmin != null ? cfg.pmin : REGLES_DEFAUT.pmin;
-  // Retour à vide (course qui t'emmène hors de ta zone) : environ la longueur de la livraison, non payée.
-  const kmRetour = cfg.retour ? Math.round(km * 0.6 * 10) / 10 : 0;
-  const minRetour = kmRetour ? (kmRetour / (VITESSES[veh] || 18)) * 60 : 0;
-  const T = min * f + minRetour;
+  // Retour à vide : en km calculés depuis l'adresse du client (cfg.kmRetour),
+  // sinon estimé à 60 % de la livraison quand tu dis que la course t'emmène hors de ta zone.
+  const kmRetour = cfg.kmRetour > 0 ? Math.round(cfg.kmRetour * 10) / 10 : cfg.retour ? Math.round(km * 0.6 * 10) / 10 : 0;
+  // Bouchons : la durée annoncée est multipliée aux heures de pointe (1 = pas de correction).
+  const tr = cfg.trafic > 1 ? cfg.trafic : 1;
+  const minRetour = kmRetour ? (kmRetour / (VITESSES[veh] || 18)) * 60 * tr : 0;
+  const T = min * f * tr + minRetour;
   const N = p * (1 - u) - cfg.ck * (km + kmRetour);
   const R = N / (T / 60);
   const parKm = km > 0 ? p / (km + kmRetour) : null;
@@ -266,10 +269,11 @@ function verdictBulle(p, km, min, cfg) {
   if (parKm != null && parKm < pkm) regles.push("€/km sous " + String(pkm).replace(".", ","));
   if (km > kmax) regles.push("Plus de " + kmax + " km");
   if (p < pmin) regles.push("Prix sous " + String(pmin).replace(".", ",") + " €");
+  if (cfg.eviterCentre && cfg.centrePointe) regles.push("Centre-ville à l'heure de pointe");
   if (regles.length) niveau = Math.max(0, niveau - 1);
   for (const r of regles) raisons.push({ t: r, grave: false });
   const verdict = ["ko", "lim", "ok"][niveau];
-  const res = { p, km, min, T, N, R, verdict, parKm, raisons, kmRetour, minRetour,
+  const res = { p, km, min, T, N, R, verdict, parKm, raisons, kmRetour, minRetour, trafic: tr, minBouchons: min * f * (tr - 1),
     prixMini: Math.max(((1.5 * cfg.s * T) / 60 + cfg.ck * (km + kmRetour)) / (1 - u), pkm * (km + kmRetour), pmin) };
   // Pourboire annoncé mais pas garanti : verdict sans lui.
   if (cfg.pourboire > 0 && cfg.pourboire < p) {
@@ -364,7 +368,8 @@ function estimerMoment(date, veh, st, meteo, perso, facteur) {
     if (meteo.temp != null && meteo.temp < 3) demande *= 1.05;
   }
   const attente = clamp(UBER.attenteMoy / Math.max(0.05, demande), 5, 60);
-  const f = facteur > 0 ? facteur : 1;
+  // Aux heures de pointe, voiture et scooter perdent du temps dans les bouchons (hors centre : facteur le plus doux).
+  const f = (facteur > 0 ? facteur : 1) * heurePointe(date, veh, false).facteur;
   const coursesH = 60 / (UBER.dureeMoy * f + attente);
   const prix = perso && perso.prixMoyen ? perso.prixMoyen : UBER.prixMoyen;
   const brutH = coursesH * prix;
@@ -387,6 +392,185 @@ function zonesMaintenant(date, statsZones) {
     res.push({ ...z, actif, perso, rang: (perso && perso.netH != null ? perso.netH : 0) + (actif ? 100 : 0) });
   }
   return res.sort((a, b) => b.rang - a.rang);
+}
+
+// ---------- Adresses, quartiers, bouchons, retour à vide ----------
+// Centres approximatifs des quartiers de Lille et des communes autour (coordonnées arrondies : suppositions à ±500 m).
+// zone = la zone de ZONES qui couvre ce quartier (pour savoir si tu peux rester là-bas à cette heure).
+const QUARTIERS = [
+  { id: "centre", nom: "Lille-Centre", commune: "Lille", lat: 50.6369, lon: 3.0635, zone: "centre" },
+  { id: "vieux", nom: "Vieux-Lille", commune: "Lille", lat: 50.6420, lon: 3.0620, zone: "centre" },
+  { id: "euralille", nom: "Euralille", commune: "Lille", lat: 50.6370, lon: 3.0750, zone: "euralille" },
+  { id: "wazemmes", nom: "Wazemmes", commune: "Lille", lat: 50.6265, lon: 3.0490, zone: "solferino" },
+  { id: "vauban", nom: "Vauban-Esquermes", commune: "Lille", lat: 50.6330, lon: 3.0420, zone: "solferino" },
+  { id: "moulins", nom: "Moulins", commune: "Lille", lat: 50.6200, lon: 3.0700, zone: "moulins" },
+  { id: "fives", nom: "Fives", commune: "Lille", lat: 50.6330, lon: 3.0890, zone: "fives" },
+  { id: "stmaurice", nom: "Saint-Maurice Pellevoisin", commune: "Lille", lat: 50.6420, lon: 3.0850, zone: "fives" },
+  { id: "lillesud", nom: "Lille-Sud", commune: "Lille", lat: 50.6085, lon: 3.0560, zone: "moulins" },
+  { id: "bethune", nom: "Faubourg de Béthune", commune: "Lille", lat: 50.6170, lon: 3.0330, zone: "moulins" },
+  { id: "boisblancs", nom: "Bois-Blancs", commune: "Lille", lat: 50.6370, lon: 3.0240, zone: "autre" },
+  { id: "hellemmes", nom: "Hellemmes", commune: "Lille", lat: 50.6270, lon: 3.1100, zone: "fives" },
+  { id: "lomme", nom: "Lomme", commune: "Lille", lat: 50.6430, lon: 2.9870, zone: "autre" },
+  { id: "madeleine", nom: "La Madeleine", commune: "La Madeleine", lat: 50.6550, lon: 3.0720, zone: "madeleine" },
+  { id: "lambersart", nom: "Lambersart", commune: "Lambersart", lat: 50.6500, lon: 3.0250, zone: "madeleine" },
+  { id: "marcq", nom: "Marcq-en-Barœul", commune: "Marcq-en-Barœul", lat: 50.6700, lon: 3.0970, zone: "madeleine" },
+  { id: "standre", nom: "Saint-André-lez-Lille", commune: "Saint-André-lez-Lille", lat: 50.6570, lon: 3.0450, zone: "madeleine" },
+  { id: "marquette", nom: "Marquette-lez-Lille", commune: "Marquette-lez-Lille", lat: 50.6760, lon: 3.0670, zone: "madeleine" },
+  { id: "mons", nom: "Mons-en-Barœul", commune: "Mons-en-Barœul", lat: 50.6420, lon: 3.1080, zone: "autre" },
+  { id: "vda", nom: "Villeneuve-d'Ascq", commune: "Villeneuve-d'Ascq", lat: 50.6230, lon: 3.1440, zone: "vda" },
+  { id: "ronchin", nom: "Ronchin", commune: "Ronchin", lat: 50.6010, lon: 3.0880, zone: "sud" },
+  { id: "faches", nom: "Faches-Thumesnil", commune: "Faches-Thumesnil", lat: 50.5900, lon: 3.0700, zone: "sud" },
+  { id: "lezennes", nom: "Lezennes", commune: "Lezennes", lat: 50.6130, lon: 3.1150, zone: "sud" },
+  { id: "wattignies", nom: "Wattignies", commune: "Wattignies", lat: 50.5860, lon: 3.0430, zone: "sud" },
+  { id: "loos", nom: "Loos", commune: "Loos", lat: 50.6130, lon: 3.0150, zone: "autre" },
+  { id: "haubourdin", nom: "Haubourdin", commune: "Haubourdin", lat: 50.6090, lon: 2.9890, zone: "autre" },
+  { id: "lesquin", nom: "Lesquin", commune: "Lesquin", lat: 50.5890, lon: 3.1110, zone: "autre" },
+  { id: "seclin", nom: "Seclin", commune: "Seclin", lat: 50.5480, lon: 3.0290, zone: "autre" },
+  { id: "wambrechies", nom: "Wambrechies", commune: "Wambrechies", lat: 50.6860, lon: 3.0490, zone: "autre" },
+  { id: "wasquehal", nom: "Wasquehal", commune: "Wasquehal", lat: 50.6700, lon: 3.1300, zone: "autre" },
+  { id: "croix", nom: "Croix", commune: "Croix", lat: 50.6780, lon: 3.1500, zone: "autre" },
+  { id: "hem", nom: "Hem", commune: "Hem", lat: 50.6560, lon: 3.1880, zone: "autre" },
+  { id: "mouvaux", nom: "Mouvaux", commune: "Mouvaux", lat: 50.7030, lon: 3.1380, zone: "autre" },
+  { id: "roubaix", nom: "Roubaix", commune: "Roubaix", lat: 50.6900, lon: 3.1810, zone: "autre" },
+  { id: "tourcoing", nom: "Tourcoing", commune: "Tourcoing", lat: 50.7240, lon: 3.1610, zone: "autre" },
+];
+// Noms qu'on peut lire sur l'écran → quartier (minuscules, sans accents ni tirets).
+const NOMS_LIEUX = [
+  ["vieux lille", "vieux"], ["grand place", "centre"], ["grand'place", "centre"], ["rihour", "centre"], ["lille centre", "centre"],
+  ["republique", "centre"], ["rue nationale", "centre"], ["massena", "centre"], ["solferino", "centre"], ["saint sauveur", "centre"],
+  ["euralille", "euralille"], ["lille flandres", "euralille"], ["lille europe", "euralille"], ["gare lille", "euralille"],
+  ["wazemmes", "wazemmes"], ["gambetta", "wazemmes"], ["vauban", "vauban"], ["esquermes", "vauban"], ["catho", "vauban"],
+  ["moulins", "moulins"], ["porte de douai", "moulins"], ["porte des postes", "lillesud"], ["lille sud", "lillesud"], ["chu", "lillesud"],
+  ["faubourg de bethune", "bethune"], ["bois blancs", "boisblancs"], ["euratechnologies", "boisblancs"], ["saint maurice", "stmaurice"], ["pellevoisin", "stmaurice"],
+  ["fives", "fives"], ["hellemmes", "hellemmes"], ["lomme", "lomme"], ["la madeleine", "madeleine"], ["lambersart", "lambersart"],
+  ["marcq en baroeul", "marcq"], ["marcq", "marcq"], ["saint andre", "standre"], ["marquette", "marquette"], ["mons en baroeul", "mons"],
+  ["villeneuve d ascq", "vda"], ["villeneuve d'ascq", "vda"], ["cite scientifique", "vda"], ["v2", "vda"], ["pont de bois", "vda"],
+  ["ronchin", "ronchin"], ["faches", "faches"], ["thumesnil", "faches"], ["lezennes", "lezennes"], ["wattignies", "wattignies"],
+  ["loos", "loos"], ["haubourdin", "haubourdin"], ["lesquin", "lesquin"], ["seclin", "seclin"], ["wambrechies", "wambrechies"],
+  ["wasquehal", "wasquehal"], ["croix", "croix"], ["hem", "hem"], ["mouvaux", "mouvaux"], ["roubaix", "roubaix"], ["tourcoing", "tourcoing"],
+];
+const GRAND_PLACE = { lat: 50.6369, lon: 3.0635 };
+const RAYON_CENTRE = 1.8;      // km autour de la Grand'Place : la partie qui bouchonne (supposition)
+const DETOUR_ROUTE = 1.3;      // la route fait environ 30 % de plus que la ligne droite (moyenne urbaine, supposition)
+const RAYON_BASE = 1.5;        // dans ce rayon autour de ta base, pas de retour compté
+
+const sansAccents = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+  .replace(/œ/g, "oe").replace(/[-’]/g, " ").replace(/\s+/g, " ");
+function distanceKm(a, b) {
+  if (!a || !b) return null;
+  const R = 6371, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+const quartierParId = (id) => QUARTIERS.find((x) => x.id === id) || null;
+function quartierProche(pt, filtre) {
+  if (!pt) return null;
+  let best = null, dmin = Infinity;
+  for (const x of QUARTIERS) {
+    if (filtre && !filtre(x)) continue; const d = distanceKm(pt, x); if (d < dmin) { dmin = d; best = x; } }
+  return best ? { ...best, dist: dmin } : null;
+}
+// Quartier cité dans un bout de texte (« Rue Solférino, Lille », « Villeneuve-d'Ascq »…). Le nom le plus long gagne.
+// Un nom de commune (Lomme, Roubaix…) passe avant un nom de rue (« av. de la République, Lomme » = Lomme).
+const COMMUNES_IDS = new Set(QUARTIERS.filter((x) => x.commune !== "Lille" || x.id === "lomme" || x.id === "hellemmes").map((x) => x.id));
+function quartierDansTexte(t) {
+  const s = " " + sansAccents(t).replace(/[^a-z0-9' ]/g, " ").replace(/\s+/g, " ") + " ";
+  let best = null;
+  for (const [nom, id] of NOMS_LIEUX) {
+    const n = sansAccents(nom).replace(/[^a-z0-9' ]/g, " ");
+    const i = s.lastIndexOf(" " + n + " ");
+    if (i < 0) continue;
+    const c = { n, id, i, commune: COMMUNES_IDS.has(id) };
+    if (!best || (c.commune && !best.commune) || (c.commune === best.commune && (c.commune ? c.i > best.i : n.length > best.n.length))) best = c;
+  }
+  return best ? quartierParId(best.id) : null;
+}
+// Adresses dans le texte de la capture : lignes qui commencent par un type de voie ou contiennent un code postal du Nord.
+const VOIES = "rue|r\\.|avenue|av\\.?|boulevard|bd|bld|place|pl\\.|quai|all[ée]e|chemin|impasse|chauss[ée]e|cours|square|r[ée]sidence|parvis|route|rte|sentier|voie|rond[- ]point|faubourg|fbg|mail|cit[ée]|passage|esplanade|promenade|clos|hameau|sq\\.";
+const RE_ADRESSE = new RegExp("^(?:\\d{1,4}\\s?(?:bis|ter|[a-c])?\\s?,?\\s+)?(?:" + VOIES + ")\\s+\\S", "i");
+function lireAdresses(t) {
+  const lignes = String(t || "").replace(/ | /g, " ").split(/\n/).map((x) => x.trim()).filter(Boolean);
+  const res = [];
+  for (let i = 0; i < lignes.length; i++) {
+    let l = lignes[i];
+    // Une adresse peut commencer après « Livraison : », « Client : », « Retrait - »…
+    const m = l.match(/^(?:livraison|livrer|client|d[ée]p[ôo]t|retrait|r[ée]cup[ée]ration|restaurant|collecte|vers|[àa])(?:\s*[:\-–]\s*|\s+)(.+)$/i);
+    const corps = m ? m[1] : l;
+    const cp = /\b59\d{3}\b/.test(corps);
+    if (!RE_ADRESSE.test(corps) && !cp) continue;
+    if (/€|\bmin\b|\bkm\b/i.test(corps) && !cp) continue;
+    let texte = corps.replace(/\s+/g, " ").replace(/[•·]+/g, " ").trim();
+    // Code postal + commune sur la ligne suivante.
+    if (!cp && lignes[i + 1] && /^\d{5}\s+\D/.test(lignes[i + 1])) { texte += ", " + lignes[i + 1]; i++; }
+    if (texte.length < 6 || texte.length > 120) continue;
+    res.push({ texte, ligne: i, avant: m ? m[0].slice(0, m[0].length - m[1].length).toLowerCase() : "" });
+  }
+  // Fusionne les doublons (même texte).
+  return res.filter((x, k) => res.findIndex((y) => sansAccents(y.texte) === sansAccents(x.texte)) === k);
+}
+// Restaurant et client : la ligne précédée de « retrait/restaurant » est le restaurant, de « livraison/client » le client ;
+// sinon la première adresse est le restaurant et la dernière le client (ordre d'affichage des applis de livraison).
+function lireTrajet(t) {
+  const adr = lireAdresses(t);
+  let resto = adr.find((x) => /retrait|r[ée]cup|restaurant|collecte/.test(x.avant)) || null;
+  let client = adr.find((x) => /livr|client|d[ée]p[ôo]t|vers|^[àa]/.test(x.avant)) || null;
+  if (!client && adr.length) client = adr[adr.length - 1];
+  if (!resto && adr.length >= 2 && adr[0] !== client) resto = adr[0];
+  if (resto === client) resto = null;
+  // Sans rue, on se contente d'un nom de quartier lu sur l'écran (le dernier cité = le client).
+  const lignes = String(t || "").split(/\n/);
+  const cites = lignes.map((l) => quartierDansTexte(l)).filter(Boolean);
+  return {
+    resto: resto ? resto.texte : null, client: client ? client.texte : null,
+    quartierClient: client ? quartierDansTexte(client.texte) : cites.length ? cites[cites.length - 1] : null,
+    quartierResto: resto ? quartierDansTexte(resto.texte) : cites.length >= 2 ? cites[0] : null,
+  };
+}
+const dansCentre = (pt) => !!pt && distanceKm(pt, GRAND_PLACE) <= RAYON_CENTRE;
+// Heures de pointe à Lille (suppositions : pas de données trafic en direct sans clé payante).
+// Renvoie le facteur appliqué à la durée annoncée selon le véhicule et si la course touche le centre.
+function heurePointe(date, veh, centre) {
+  const j = date.getDay(), h = date.getHours() + date.getMinutes() / 60;
+  let periode = null;
+  if (j >= 1 && j <= 5) {
+    if (h >= 7.5 && h < 9.5) periode = "matin";
+    else if (h >= 11.75 && h < 14) periode = "midi";
+    else if (h >= 16.5 && h < 19.5) periode = "soir";
+  } else if (j === 6 && h >= 11.5 && h < 19) periode = "samedi";
+  const base = { voiture: [1.25, 1.5], scooter: [1.1, 1.15] }[veh];
+  if (!periode || !base) return { periode, facteur: 1, centre: !!centre };
+  let f = centre ? base[1] : base[0];
+  if (periode === "samedi") f = centre ? (veh === "voiture" ? 1.3 : 1.1) : 1;
+  return { periode, facteur: f, centre: !!centre };
+}
+// Retour à vide : du client jusqu'au bord de ta zone (rayon 1,5 km autour de ta base), par la route.
+function retourVers(client, base, veh) {
+  if (!client || !base) return null;
+  const d = distanceKm(client, base) * DETOUR_ROUTE;
+  const km = Math.max(0, Math.round((d - RAYON_BASE) * 10) / 10);
+  return { km, min: (km / (VITESSES[veh] || 18)) * 60, distBase: Math.round(d * 10) / 10 };
+}
+// Liens Waze : coordonnées si on les a (plus fiable), sinon l'adresse en texte.
+function lienWaze(pt, adresse) {
+  if (pt && isFinite(pt.lat) && isFinite(pt.lon)) return "https://waze.com/ul?ll=" + pt.lat.toFixed(6) + "," + pt.lon.toFixed(6) + "&navigate=yes";
+  if (adresse) return "https://waze.com/ul?q=" + encodeURIComponent(adresse) + "&navigate=yes";
+  return null;
+}
+// Réponse du géocodeur public (Géoplateforme IGN / Base Adresse Nationale) → point + quartier.
+function lireGeocodage(j) {
+  const f = j && j.features && j.features[0];
+  if (!f || !f.geometry || !f.properties) return null;
+  const [lon, lat] = f.geometry.coordinates, p = f.properties;
+  const pt = { lat, lon };
+  if (!(p.score >= 0.45) || distanceKm(pt, GRAND_PLACE) > 30) return null;
+  const ancienne = p.oldcity && p.oldcity !== p.city ? p.oldcity : null;
+  let q;
+  const pareil = (a, b) => sansAccents(a).replace(/[^a-z0-9]/g, "") === sansAccents(b).replace(/[^a-z0-9]/g, "");
+  if (ancienne) q = QUARTIERS.find((x) => pareil(x.nom, ancienne)) || { nom: ancienne, commune: p.city };
+  else if (p.city === "Lille") q = quartierProche(pt, (x) => x.commune === "Lille" && x.id !== "lomme" && x.id !== "hellemmes");
+  else q = QUARTIERS.find((x) => x.commune !== "Lille" && pareil(x.commune, p.city)) || { nom: p.city, commune: p.city };
+  return { lat, lon, label: p.label, commune: p.city, quartier: q ? q.nom : p.city, zone: q && q.zone ? q.zone : "autre", score: p.score };
 }
 
 // Lecture d'un texte d'offre (capture lue par le raccourci iPhone). À vérifier à l'écran : c'est une lecture approximative.
@@ -437,5 +621,6 @@ function lireTexteOffre(t) {
 
 if (typeof module !== "undefined") {
   module.exports = { energieAdeme, MOTORISES, VITESSES, MODELES_SCOOTER, REGLES_DEFAUT, KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
+    QUARTIERS, NOMS_LIEUX, GRAND_PLACE, distanceKm, quartierProche, quartierParId, quartierDansTexte, lireAdresses, lireTrajet, dansCentre, heurePointe, retourVers, lienWaze, lireGeocodage, sansAccents,
     coutKm, evaluer, prixMini, facteurDuree, minutesConnecte, bilan, statsParHeure, statsParZone, estimerMoment, zonesMaintenant, lireTexteOffre };
 }

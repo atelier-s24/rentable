@@ -218,3 +218,25 @@ dialog::backdrop { background:rgba(0,0,0,.6); }
 /* v3 */
 .veh-b { font-size:13.5px; padding:10px 1px; white-space:nowrap; letter-spacing:-.01em; }
 .co-pb { margin:10px 0 0; font-size:14px; color:#FCD34D; }
+/* 3.1 : trajet, Waze, bouchons, retour à vide */
+.trajet h2 { margin:0 0 8px; }
+.tr-l { margin:6px 0 0; font-size:15px; line-height:1.4; }
+.tr-l.muted, .muted { color:var(--muted); }
+.tr-l.alerte-l { color:#FCD34D; font-weight:600; }
+.tr-l.bon-l { color:#86EFAC; }
+.tr-b { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+.tr-b .btn { margin:0; }
+a.btn { display:block; text-align:center; text-decoration:none; color:inherit; box-sizing:border-box; }
+.btn.waze { background:#33CCFF; color:#04212C; }
+.tr-f { display:flex; gap:8px; margin-top:12px; align-items:center; }
+.tr-f input { flex:1; min-width:0; background:var(--bg, #0B0D10); border:1px solid var(--line); border-radius:12px; padding:11px 12px; font-size:16px; }
+.tr-f .btn.mini { margin:0; }
+.seg { display:flex; gap:6px; margin-top:10px; }
+.seg-b { flex:1; border:1px solid var(--line); background:transparent; border-radius:12px; padding:9px 4px; font-size:14px; font-weight:600; color:var(--muted); }
+.seg-b.on { background:var(--card2); color:inherit; border-color:var(--accent); }
+details.reg-bulle summary { font-weight:700; cursor:pointer; list-style:none; }
+details.reg-bulle summary::-webkit-details-marker { display:none; }
+details.reg-bulle summary::after { content:" ▾"; color:var(--muted); }
+details.reg-bulle[open] summary { margin-bottom:10px; }
+.case { display:flex; gap:10px; align-items:flex-start; margin-top:12px; font-size:15px; }
+.case input { width:22px; height:22px; flex:none; margin-top:1px; accent-color:var(--accent); }
