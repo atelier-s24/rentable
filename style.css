@@ -189,3 +189,28 @@ dialog::backdrop { background:rgba(0,0,0,.6); }
 .verdict.geant .v-big { font-size:40px; }
 .lu { margin:0 2px; color:var(--muted); font-size:14px; text-align:center; }
 .champ-l { display:block; }
+
+/* Carte d'offre de la bulle (v2.1) */
+.carte-offre { border-radius:22px; padding:16px; border:2px solid var(--line); background:var(--card); }
+.carte-offre.ok { border-color:var(--ok); background:linear-gradient(170deg, rgba(34,197,94,.22), var(--card) 65%); }
+.carte-offre.lim { border-color:var(--lim); background:linear-gradient(170deg, rgba(245,158,11,.22), var(--card) 65%); }
+.carte-offre.ko { border-color:var(--ko); background:linear-gradient(170deg, rgba(239,68,68,.24), var(--card) 65%); }
+.carte-offre.vide { border-style:dashed; }
+.co-haut { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.co-verdict { display:flex; align-items:center; gap:8px; font-size:26px; font-weight:900; letter-spacing:.01em; }
+.co-verdict i { width:14px; height:14px; border-radius:50%; background:var(--muted); }
+.ok .co-verdict { color:var(--ok); } .ok .co-verdict i { background:var(--ok); }
+.lim .co-verdict { color:var(--lim); } .lim .co-verdict i { background:var(--lim); }
+.ko .co-verdict { color:var(--ko); } .ko .co-verdict i { background:var(--ko); }
+.co-prix { font-size:30px; font-weight:800; }
+.co-net { margin:6px 0 0; font-size:22px; font-weight:800; }
+.co-net small { font-size:14px; color:var(--muted); font-weight:600; }
+.tuiles { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+.tuile { background:rgba(0,0,0,.28); border-radius:14px; padding:10px 12px; display:flex; flex-direction:column; }
+.tuile-v { font-size:26px; font-weight:800; }
+.tuile-l { font-size:13px; color:var(--muted); }
+.tuile.bon .tuile-v { color:var(--ok); } .tuile.moyen .tuile-v { color:var(--lim); } .tuile.mauvais .tuile-v { color:var(--ko); }
+.chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+.chip { font-size:13px; font-weight:700; padding:4px 10px; border-radius:999px; background:var(--lim-soft); color:#FCD34D; }
+.chip.grave { background:var(--ko-soft); color:#FCA5A5; }
+.co-conseil { margin:12px 0 0; font-size:16px; }

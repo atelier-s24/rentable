@@ -5,7 +5,7 @@
 //   de consommation des voitures (ADEME) sont demandés, sans rien envoyer de toi.
 // - Le texte n'est jamais injecté en HTML (éléments créés un par un).
 
-const VERSION = "2.0.2";
+const VERSION = "2.1.0";
 const KEY = "rentable.data";
 const LILLE = { lat: 50.6292, lon: 3.0573 };
 const BULLE_URL = new URL("bulle.html", location.href).href.split("#")[0].split("?")[0];
@@ -413,11 +413,17 @@ function horsLigne() {
 // ---------- Bulle ----------
 function cfgBulle() {
   const st = R(), veh = data.veh;
-  return { v: veh, u: st.urssaf, ck: Math.round(coutKm(veh, st) * 1000) / 1000, s: st.S, f: Math.round((1 + st.marge / 100) * 100) / 100 };
+  return { v: veh, u: st.urssaf, ck: Math.round(coutKm(veh, st) * 1000) / 1000, s: st.S, f: Math.round((1 + st.marge / 100) * 100) / 100,
+    pkm: st.regles[veh], kmax: st.regles.kmax, pmin: st.regles.pmin };
 }
 function adresseBulle() {
-  const c = cfgBulle();
-  return BULLE_URL + "#v=" + c.v + "&u=" + c.u + "&ck=" + c.ck + "&s=" + c.s + "&f=" + c.f + "&t=";
+  const c = cfgBulle(), rg = R().regles, veh = data.veh;
+  // Les règles ne sont ajoutées que si elles diffèrent des valeurs par défaut : une adresse déjà copiée reste valable.
+  let regles = "";
+  if (rg[veh] !== REGLES_DEFAUT[veh]) regles += "&pkm=" + rg[veh];
+  if (rg.kmax !== REGLES_DEFAUT.kmax) regles += "&kmax=" + rg.kmax;
+  if (rg.pmin !== REGLES_DEFAUT.pmin) regles += "&pmin=" + rg.pmin;
+  return BULLE_URL + "#v=" + c.v + "&u=" + c.u + "&ck=" + c.ck + "&s=" + c.s + "&f=" + c.f + regles + "&t=";
 }
 let saisieOuverte = false, saisie = { p: "", km: "", min: "" };
 function ecranBulle() {
@@ -443,9 +449,10 @@ function ecranBulle() {
       ligne("Coût par km (énergie + usure)", nb(c.ck, 3) + " €"),
       ligne("URSSAF · objectif", nb(c.u, 1) + " % · " + eur(c.s, 0) + "/h"),
       ligne("Marge bouchons et attente resto", "+ " + nb(st.marge, 0) + " %"),
+      ligne("Règles : €/km mini · km maxi · prix mini", nb(st.regles[c.v], 2) + " · " + nb(st.regles.kmax, 0) + " km · " + eur(st.regles.pmin, 0)),
       h("p", { class: "code" }, adr),
       h("button", { class: "btn go", onclick: async () => { if (await copier(adr)) { data.bulleCopiee = adr; sauver(); afficher(); } } }, "Copier l'adresse"),
-      data.bulleCopiee && !aJour ? h("p", { class: "alerte" }, "Tu as changé de véhicule ou de réglages : recopie l'adresse dans l'action 4 du raccourci.") : null,
+      data.bulleCopiee && !aJour ? h("p", { class: "alerte" }, "Tu as changé de véhicule ou de réglages : copie l'adresse, puis dans le raccourci, 4e bloc, remplace le texte bleu avant « Texte d'URL encodée »." ) : null,
       h("button", { class: "btn", onclick: () => { location.href = adr + encodeURIComponent("Livraison\n7,20 €\n22 min (5,1 km) au total\nBurger King"); } }, "Voir un exemple de verdict")),
     carte(h("h2", {}, "Installer la bulle (une seule fois, 10 min)"),
       h("ol", { class: "etapes" }, etapes.map(([t, d]) => h("li", {}, h("strong", {}, t), h("br"), h("span", { class: "muted" }, d))))),
@@ -474,7 +481,8 @@ function verdictCarte(v, c) {
     h("p", { class: "v-big num" }, eur(v.N), h("small", {}, " net")),
     h("p", { class: "v-s num" }, eur(v.R, 1) + " par heure de course · " + (v.parKm ? nb(v.parKm, 2) + " €/km" : "")),
     h("p", { class: "v-s" }, "Durée comptée " + Math.round(v.T) + " min (annoncé " + v.min + ")"),
-    v.verdict === "ok" ? null : h("p", { class: "v-c" }, "Il faudrait au moins " + eur(v.prixMini) + " pour qu'elle soit rentable."));
+    v.raisons && v.raisons.length ? h("p", { class: "v-s" }, v.raisons.map((r) => r.t).join(" · ")) : null,
+    v.verdict === "ok" ? null : h("p", { class: "v-c" }, "Rentable à partir de " + eur(v.prixMini) + "."));
 }
 
 // ---------- Historique ----------
@@ -548,6 +556,12 @@ function ecranReglages() {
     note("La marge couvre les bouchons et l'attente au restaurant qu'Uber sous-estime. Si tes courses durent souvent 20 % de plus que prévu, mets 20."),
     champReglage(st, "heuresMois", "Heures en ligne par mois", "h"),
     note("Sert à répartir les frais fixes (assurance, location) sur tes heures.")));
+  blocs.push(carte(h("h2", {}, "Règles de la bulle"),
+    note("En plus du calcul par heure, comme les filtres des applis pour chauffeurs : si une règle n'est pas respectée, le verdict descend d'un cran et la raison s'affiche."),
+    champReglage(st.regles, veh, "€ par km minimum (" + VEHICULES[veh].toLowerCase() + ")", "€/km"),
+    champReglage(st.regles, "kmax", "Distance maximum", "km"),
+    champReglage(st.regles, "pmin", "Prix minimum d'une offre", "€"),
+    note("Repères de la recherche : 1,50 €/km en vélo électrique, 1,70 en vélo, 1,80 en voiture.")));
   blocs.push(carte(h("h2", {}, "Sauvegarde"),
     note(data.dernierExport ? "Dernière sauvegarde : " + dateCourte(data.dernierExport) + "." : "Aucune sauvegarde pour l'instant. Sur iPhone, les données d'une appli de l'écran d'accueil peuvent parfois être effacées."),
     h("div", { class: "actions" }, h("button", { class: "btn", onclick: exporterJSON }, "Sauvegarder"), h("button", { class: "btn", onclick: () => fichierImport.click() }, "Restaurer")),

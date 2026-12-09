@@ -36,6 +36,7 @@ const REGLAGES_DEFAUT = {
   velo: { usure: 0.04, fixe: 40, vitesse: 13 },
   vae: { usure: 0.06, kwh: 1.2, prixKwh: 0.25, fixe: 130, vitesse: 16 },
   voiture: { modele: "clio4-dci90", nom: "Renault Clio IV 1.5 dCi 90", carbu: "diesel", conso: 5.5, prixL: 2.00, prixKwh: 0.30, usure: 0.12, fixe: 100, vitesse: 18, prixDate: 0 },
+  regles: { velo: 1.7, vae: 1.5, voiture: 1.8, kmax: 10, pmin: 4 }, // € par km minimum, km maximum, prix minimum
   marge: 20,          // % ajoutés à la durée annoncée par Uber (bouchons, attente au restaurant) : supposition, réglable
 };
 
@@ -211,14 +212,31 @@ function netParHeure(sessions, st, maintenant) {
 }
 
 // Verdict rapide pour la bulle : u en %, ck en €/km, S en €/h, f = marge sur la durée annoncée (1,2 = +20 %).
+// Règles en plus du calcul horaire, comme les filtres des applis du marché (€/km minimum, distance maximum, prix minimum).
+const REGLES_DEFAUT = { velo: 1.7, vae: 1.5, voiture: 1.8, kmax: 10, pmin: 4 };
 function verdictBulle(p, km, min, cfg) {
   if (!(p > 0 && km >= 0 && min > 0)) return null;
   const u = cfg.u / 100, f = cfg.f > 0 ? cfg.f : 1;
+  const veh = VEHICULES[cfg.v] ? cfg.v : "voiture";
+  const pkm = cfg.pkm > 0 ? cfg.pkm : REGLES_DEFAUT[veh];
+  const kmax = cfg.kmax > 0 ? cfg.kmax : REGLES_DEFAUT.kmax;
+  const pmin = cfg.pmin >= 0 && cfg.pmin != null ? cfg.pmin : REGLES_DEFAUT.pmin;
   const T = min * f;
   const N = p * (1 - u) - cfg.ck * km;
   const R = N / (T / 60);
-  const verdict = R >= 1.5 * cfg.s ? "ok" : R >= cfg.s ? "lim" : "ko";
-  return { p, km, min, T, N, R, verdict, parKm: km > 0 ? p / km : null, prixMini: ((1.5 * cfg.s * T) / 60 + cfg.ck * km) / (1 - u) };
+  const parKm = km > 0 ? p / km : null;
+  let niveau = R >= 1.5 * cfg.s ? 2 : R >= cfg.s ? 1 : 0;
+  const raisons = [];
+  if (R < cfg.s) raisons.push({ t: "Moins de " + cfg.s + " €/h", grave: true });
+  else if (R < 1.5 * cfg.s) raisons.push({ t: "Moins de " + 1.5 * cfg.s + " €/h", grave: false });
+  const regles = [];
+  if (parKm != null && parKm < pkm) regles.push("€/km sous " + String(pkm).replace(".", ","));
+  if (km > kmax) regles.push("Plus de " + kmax + " km");
+  if (p < pmin) regles.push("Prix sous " + String(pmin).replace(".", ",") + " €");
+  if (regles.length) niveau = Math.max(0, niveau - 1);
+  for (const r of regles) raisons.push({ t: r, grave: false });
+  const verdict = ["ko", "lim", "ok"][niveau];
+  return { p, km, min, T, N, R, verdict, parKm, raisons, prixMini: Math.max(((1.5 * cfg.s * T) / 60 + cfg.ck * km) / (1 - u), pkm * km, pmin) };
 }
 
 // Bilan d'une liste de sessions.
@@ -333,18 +351,39 @@ function zonesMaintenant(date, statsZones) {
 // Lecture d'un texte d'offre (capture lue par le raccourci iPhone). À vérifier à l'écran : c'est une lecture approximative.
 function lireTexteOffre(t) {
   const s = String(t || "").replace(/ | /g, " ");
-  const prendre = (re) => [...s.matchAll(re)].map((m) => parseFloat((m[1] || m[2]).replace(",", "."))).filter((x) => isFinite(x));
-  const euros = prendre(/(\d{1,3}(?:[.,]\d{1,2})?)\s?€|€\s?(\d{1,3}(?:[.,]\d{1,2})?)/g).filter((x) => x > 0 && x < 150);
-  const kms = prendre(/(\d{1,2}(?:[.,]\d{1,2})?)\s?km\b/gi).filter((x) => x > 0 && x < 80);
-  const mins = prendre(/(\d{1,3})\s?(?:min|mn)\b/gi).filter((x) => x > 0 && x < 240);
-  return {
-    p: euros.length ? Math.max(...euros) : null,
-    km: kms.length ? Math.max(...kms) : null,
-    min: mins.length ? Math.max(...mins) : null,
-  };
+  const trouver = (re, mini, maxi) => [...s.matchAll(re)]
+    .map((m) => ({ v: parseFloat((m[1] || m[2]).replace(",", ".")), i: m.index, n: m[0].length }))
+    .filter((x) => isFinite(x.v) && x.v > mini && x.v < maxi);
+  const euros = trouver(/(\d{1,3}(?:[.,]\d{1,2})?)\s?€|€\s?(\d{1,3}(?:[.,]\d{1,2})?)/g, 0, 150);
+  const kms = trouver(/(\d{1,2}(?:[.,]\d{1,2})?)\s?km\b/gi, 0, 80);
+  const mins = trouver(/(\d{1,3})\s?(?:min|mn)\b/gi, 0, 240);
+  const autour = (x, avant, apres) => s.slice(Math.max(0, x.i - avant), x.i + x.n + apres);
+  // Une distance ou une durée « au total » gagne ; sinon la plus grande si elle vaut la somme des autres (total + morceaux) ; sinon la somme des morceaux.
+  function total(liste) {
+    if (!liste.length) return null;
+    const tot = liste.filter((x) => /total/i.test(autour(x, 25, 25)));
+    if (tot.length) return tot[0];
+    if (liste.length === 1) return liste[0];
+    const vals = liste.map((x) => x.v), max = Math.max(...vals), somme = vals.reduce((a, b) => a + b, 0);
+    if (liste.length >= 3 && Math.abs(max - (somme - max)) <= 0.15 * max) return liste.find((x) => x.v === max);
+    return { v: Math.round(somme * 10) / 10, i: liste[0].i, n: 0, somme: true };
+  }
+  const km = total(kms), min = total(mins);
+  // Prix : le montant le plus proche de la distance ou de la durée (la carte de l'offre),
+  // pas les gains du jour affichés en haut d'Uber, ni un pourboire ou un bonus.
+  const debutLigne = (x) => s.lastIndexOf("\n", x.i) + 1;
+  const candidats = euros.filter((x) => !/pourboire|bonus|inclu|dont|suppl|\+\s*$/i.test(s.slice(Math.max(debutLigne(x), x.i - 30), x.i)));
+  const liste = candidats.length ? candidats : euros;
+  const ancre = km ? km.i : min ? min.i : null;
+  let p = null;
+  if (liste.length) {
+    if (ancre == null) p = Math.max(...liste.map((x) => x.v));
+    else p = liste.slice().sort((a, b) => ((a.i <= ancre ? ancre - a.i : (a.i - ancre) * 1.5) - (b.i <= ancre ? ancre - b.i : (b.i - ancre) * 1.5)))[0].v;
+  }
+  return { p, km: km ? km.v : null, min: min ? min.v : null, kmSomme: !!(km && km.somme) };
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
+  module.exports = { REGLES_DEFAUT, KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
     coutKm, evaluer, prixMini, facteurDuree, minutesConnecte, bilan, statsParHeure, statsParZone, estimerMoment, zonesMaintenant, lireTexteOffre };
 }

@@ -58,5 +58,19 @@ const ns = C.netSoiree(soir, st, Date.now());
 egal("soirée net", ns.net, 45 - 45 * 0.212 - 30 * C.coutKm("voiture", st) - 3 * 100 / 100);
 const bs = C.bilanSoirees([soir], st, Date.now()); egal("bilan soirées net/h", bs.netH, ns.net / 3);
 const ph = C.netParHeure([soir], st, Date.now()); egal("net par heure 21h", ph[21].netH, ns.net / 3, 0.01);
+// Lecture : les gains du jour en haut d'Uber ne doivent pas être pris pour le prix de l'offre.
+const t2 = C.lireTexteOffre("En ligne\n45,20 €\nAujourd'hui\nLivraison\n6,80 €\nInclut un pourboire de 1,50 €\n19 min (4,6 km) au total\nMcDonald's - Lille Gare");
+egal("gains ignorés : prix", t2.p, 6.80); egal("gains ignorés : km", t2.km, 4.6); egal("gains ignorés : min", t2.min, 19);
+// Distances en morceaux sans total : on additionne.
+const t3 = C.lireTexteOffre("8,40 €\nRécupération 6 min (2,1 km)\nLivraison 14 min (3,4 km)");
+egal("morceaux km", t3.km, 5.5); egal("morceaux min", t3.min, 20); egal("morceaux prix", t3.p, 8.40);
+// Règles : €/km trop bas fait descendre d'un cran.
+const r1 = C.verdictBulle(9, 6, 12, { v: "voiture", u: 21.2, ck: 0.23, s: 10, f: 1 });
+same("€/km bas → LIMITE", r1.verdict, "lim"); same("raison €/km", r1.raisons.some((r) => r.t.includes("€/km")), true);
+const r2 = C.verdictBulle(3.5, 1, 6, { v: "voiture", u: 21.2, ck: 0.23, s: 10, f: 1 });
+same("prix sous 4 € → LIMITE", r2.verdict, "lim");
+// Total affiché avec ses morceaux (format des offres VTC) : on garde le total.
+const t4 = C.lireTexteOffre("16,58 €\n5.2 km\n7 min (1.5 km)\nCourse de 3.7 km");
+egal("total + morceaux", t4.km, 5.2);
 console.log(ok + " tests réussis, " + ko + " échec(s)");
 process.exit(ko ? 1 : 0);
