@@ -32,6 +32,7 @@ const pkm = cfg.pkm > 0 ? cfg.pkm : REGLES_DEFAUT[cfg.v];
 const texte = q.get("t") || "";
 const lu = lireTexteOffre(texte);
 let val = { p: lu.p, km: lu.km, min: lu.min };
+let retour = false;
 // Le texte de la capture ne reste pas dans l'adresse.
 try { history.replaceState(null, "", location.pathname); } catch (e) {}
 
@@ -46,7 +47,7 @@ function memoriser(v) {
 const tuile = (lib, valeur, cls) => h("div", { class: "tuile " + (cls || "") }, h("span", { class: "tuile-v num" }, valeur), h("span", { class: "tuile-l" }, lib));
 
 function rendu(premier) {
-  const v = cfgOk ? verdictBulle(val.p, val.km, val.min, cfg) : null;
+  const v = cfgOk ? verdictBulle(val.p, val.km, val.min, { ...cfg, retour, pourboire: val.p === lu.p ? lu.pourboire : null }) : null;
   if (premier && v) memoriser(v);
   const champ = (k, lib, u) => h("label", { class: "champ" }, h("span", { class: "champ-l" }, lib),
     h("span", { class: "champ-i" }, h("input", { inputMode: "decimal", value: val[k] == null ? "" : String(val[k]).replace(".", ","),
@@ -66,7 +67,10 @@ function rendu(premier) {
         tuile("min comptées", String(Math.round(v.T)), ""),
         tuile("km", nb(v.km, 1), v.km > (cfg.kmax > 0 ? cfg.kmax : REGLES_DEFAUT.kmax) ? "mauvais" : "")),
       v.raisons.length ? h("div", { class: "chips" }, v.raisons.map((r) => h("span", { class: "chip" + (r.grave ? " grave" : "") }, r.t))) : null,
+      v.pourboire ? h("p", { class: "co-pb" }, "Dont " + eur(v.pourboire) + " de pourboire annoncé, pas garanti. Sans lui : " + eur(v.Nsans) + " net, " + TXT[v.verdictSans] + ".") : null,
       h("p", { class: "co-conseil" }, CONSEIL[v.verdict] + (v.verdict === "ok" ? "" : " Rentable à partir de " + eur(v.prixMini) + "."))));
+    blocs.push(h("button", { class: "btn" + (retour ? " ko" : ""), onclick: () => { retour = !retour; rendu(false); } },
+      retour ? "Retour à vide compté (+" + nb(v.kmRetour, 1) + " km, +" + Math.round(v.minRetour) + " min) : annuler" : "La course m'emmène hors de ma zone ? Compter le retour à vide"));
     blocs.push(h("p", { class: "lu" }, "Lu sur ton écran : " + eur(v.p) + " · " + nb(v.km, 1) + " km" + (lu.kmSomme ? " (additionnés)" : "") + " · " + v.min + " min annoncées, comptées " + Math.round(v.T) + " min (marge " + Math.round((cfg.f - 1) * 100) + " %)."));
   } else if (cfgOk) {
     blocs.push(h("section", { class: "carte-offre vide" }, h("div", { class: "co-haut" }, h("span", { class: "co-verdict" }, "Offre non lue")),

@@ -5,7 +5,7 @@
 //   de consommation des voitures (ADEME) sont demandés, sans rien envoyer de toi.
 // - Le texte n'est jamais injecté en HTML (éléments créés un par un).
 
-const VERSION = "2.1.0";
+const VERSION = "3.0.0";
 const KEY = "rentable.data";
 const LILLE = { lat: 50.6292, lon: 3.0573 };
 const BULLE_URL = new URL("bulle.html", location.href).href.split("#")[0].split("?")[0];
@@ -39,10 +39,10 @@ const dateCourte = (t) => { const d = new Date(t); return JOURS[d.getDay()].slic
 const duree = (min) => { const m = Math.round(min); return m >= 60 ? Math.floor(m / 60) + " h " + pad(m % 60) : m + " min"; };
 function uid() { try { return crypto.randomUUID(); } catch (e) { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); } }
 const lireNombre = (v) => { const x = parseFloat(String(v).replace(/\s/g, "").replace(",", ".")); return isFinite(x) ? x : null; };
-const unite = (veh, st) => (veh === "voiture" && st.voiture.carbu === "electrique" ? "kWh/100 km" : "L/100 km");
+const unite = (veh, st) => (MOTORISES.includes(veh) && st[veh].carbu === "electrique" ? "kWh/100 km" : "L/100 km");
 
 // ---------- Données ----------
-function neuf() { return { v: 2, veh: "voiture", pret: false, reglages: JSON.parse(JSON.stringify(REGLAGES_DEFAUT)), sessions: [], dernierExport: 0, bulleCopiee: "" }; }
+function neuf() { return { v: 2, veh: "voiture", pret: false, reglages: JSON.parse(JSON.stringify(REGLAGES_DEFAUT)), sessions: [], dernierExport: 0, bulleCopiee: "", bulleCfg: null }; }
 function fusion(base, x) {
   if (!x || typeof x !== "object") return base;
   for (const k of Object.keys(base)) {
@@ -60,6 +60,7 @@ function nettoyer(x) {
   d.reglages = fusion(d.reglages, x.reglages);
   d.dernierExport = +x.dernierExport || 0;
   d.bulleCopiee = typeof x.bulleCopiee === "string" ? x.bulleCopiee : "";
+  d.bulleCfg = x.bulleCfg && typeof x.bulleCfg === "object" ? x.bulleCfg : (d.bulleCopiee ? cfgDepuisAdresse(d.bulleCopiee) : null);
   if (Array.isArray(x.sessions)) {
     for (const s of x.sessions) {
       if (!s || !(+s.debut > 0)) continue;
@@ -126,25 +127,16 @@ async function prixCarburantLille(carbu) {
   prix.sort((a, b) => a - b);
   return { moyenne: prix.reduce((a, b) => a + b, 0) / prix.length, mini: prix[0], stations: prix.length };
 }
-async function majPrixCarburant(silencieux) {
-  const v = R().voiture;
+async function majPrixCarburant(silencieux, veh) {
+  veh = veh || (MOTORISES.includes(data.veh) ? data.veh : "voiture");
+  const v = R()[veh];
   if (v.carbu === "electrique") return;
   try {
     const r = await prixCarburantLille(v.carbu);
     if (r) { v.prixL = Math.round(r.moyenne * 1000) / 1000; v.prixDate = Date.now(); sauver(); if (!silencieux) toast("Prix moyen du jour à Lille : " + nb(r.moyenne, 3) + " €/L (" + r.stations + " stations)."); afficher(); }
   } catch (e) { if (!silencieux) toast("Prix du carburant indisponible (réseau ?)."); }
 }
-// Base officielle ADEME : voitures vendues aujourd'hui, consommation « basse vitesse » (ville).
-function energieAdeme(e) {
-  const s = String(e || "").toUpperCase();
-  if (s.includes("GAZ") && s.includes("ELEC")) return "hybride";
-  if (s.includes("GAZOLE") || s.includes("DIESEL")) return "diesel";
-  if (s.includes("ESS") && s.includes("ELEC")) return "hybride";
-  if (s.includes("ELEC")) return "electrique";
-  if (s.includes("GPL")) return "gpl";
-  if (s.includes("ETHANOL") || s.includes("E85")) return "e85";
-  return "essence";
-}
+// Base officielle ADEME : voitures vendues aujourd'hui, consommation « basse vitesse » (ville). Classement des énergies : energieAdeme (calc.js).
 async function chercherAdeme(q) {
   const url = "https://data.ademe.fr/data-fair/api/v1/datasets/ademe-car-labelling/lines?size=12&q=" + encodeURIComponent(q) +
     "&select=Marque,Libell%C3%A9_mod%C3%A8le,Description_Commerciale,Energie,Conso_basse_vitesse_Max,Conso_vitesse_mixte_Max,Conso_elec_Max";
@@ -152,14 +144,15 @@ async function chercherAdeme(q) {
   if (!r.ok) throw new Error("http " + r.status);
   const j = await r.json(), vus = new Set(), res = [];
   for (const x of j.results || []) {
-    const carbu = energieAdeme(x.Energie);
+    const en = energieAdeme(x.Energie), carbu = en.carbu;
     let conso = carbu === "electrique" ? x.Conso_elec_Max : (x.Conso_basse_vitesse_Max || x.Conso_vitesse_mixte_Max);
     if (!(conso > 0)) continue;
     if (carbu === "electrique" && conso > 60) conso = conso / 10; // Wh/km → kWh/100 km
     const nom = majuscule(String(x.Marque || "").toLowerCase()) + " " + (x.Description_Commerciale || x["Libellé_modèle"] || "");
     const cle = nom + carbu + conso.toFixed(1);
     if (vus.has(cle)) continue; vus.add(cle);
-    res.push({ id: "ademe", nom: nom.trim(), carbu, conso: Math.round(conso * 10) / 10, src: "ADEME" });
+    res.push({ id: "ademe", nom: nom.trim(), carbu, conso: Math.round(conso * 10) / 10,
+      src: "ADEME" + (en.hyb && carbu === "diesel" ? " · diesel hybride" : "") + (en.rech ? " · rechargeable : conso plus haute si tu ne recharges pas" : "") });
   }
   return res;
 }
@@ -222,9 +215,9 @@ function assistant() {
       note("Tu pourras changer à tout moment avec l'onglet en haut de l'appli."),
       h("button", { class: "btn big go", onclick: () => { etape = 2; afficher(); } }, "Continuer"));
   } else if (etape === 2) {
-    if (data.veh === "voiture") {
-      corps.push(h("h1", { class: "titre" }, "Ta voiture"), blocVoiture(true),
-        h("p", { class: "alerte" }, "Rappel : livrer en voiture exige une licence de transport (inscription au registre, formation, 1 800 € de capacité financière)."));
+    if (MOTORISES.includes(data.veh)) {
+      corps.push(h("h1", { class: "titre" }, data.veh === "voiture" ? "Ta voiture" : "Ton scooter"), blocMoteur(data.veh, true),
+        h("p", { class: "alerte" }, "Rappel : livrer en " + (data.veh === "voiture" ? "voiture" : "scooter") + " exige une licence de transport (inscription au registre, formation, 1 800 € de capacité financière)."));
     } else if (data.veh === "vae") {
       corps.push(h("h1", { class: "titre" }, "Ton vélo électrique"), champReglage(st.vae, "fixe", "Location, assurance et téléphone", "€/mois"),
         note("130 € par mois correspond à une location chez Zoomo. Mets 0 si le vélo est à toi et déjà payé."));
@@ -257,18 +250,19 @@ function champReglage(obj, k, lib, u, apres) {
       h("span", { class: "unite" }, u)));
 }
 
-// Choix de la voiture : liste intégrée (modèles courants, anciens compris) + base officielle ADEME + saisie libre.
+// Choix du véhicule à moteur. Voiture : liste intégrée (anciens modèles compris) + base officielle ADEME + saisie libre.
+// Scooter : liste intégrée + saisie libre (la base ADEME ne contient que des voitures).
 let rechercheTexte = "", rechercheRes = null, rechercheEtat = "", rechercheTimer = null;
-function blocVoiture(assistantMode) {
-  const v = R().voiture;
+function blocMoteur(veh, assistantMode) {
+  const v = R()[veh], voiture = veh === "voiture";
   const res = h("div", { class: "res" });
-  const champ = h("input", { "data-k": "rech", placeholder: "Ex. : Clio 4 dCi, 208, Yaris…", value: rechercheTexte, autocomplete: "off",
+  const champ = h("input", { "data-k": "rech-" + veh, placeholder: voiture ? "Ex. : Clio 4 dCi, 208, Yaris…" : "Ex. : 125, PCX, Niu…", value: rechercheTexte, autocomplete: "off",
     oninput: (e) => { rechercheTexte = e.target.value; clearTimeout(rechercheTimer); rechercheTimer = setTimeout(lancerRecherche, 450); remplir(); } });
   function choisir(m) {
     v.modele = m.id; v.nom = m.nom; v.carbu = m.carbu; v.conso = m.conso; sauver();
     rechercheTexte = ""; rechercheRes = null; rechercheEtat = "";
     toast(m.nom + " : " + nb(m.conso, 1) + " " + (m.carbu === "electrique" ? "kWh" : "L") + "/100 km en ville.");
-    if (m.carbu !== "electrique") majPrixCarburant(true);
+    if (m.carbu !== "electrique") majPrixCarburant(true, veh);
     afficher();
   }
   function remplir() {
@@ -276,8 +270,8 @@ function blocVoiture(assistantMode) {
     const items = [];
     if (q.length >= 2) {
       const mots = q.replace(/clio 4/g, "clio iv").replace(/clio 3/g, "clio iii").replace(/clio 5/g, "clio v").split(/\s+/);
-      for (const m of MODELES) if (mots.every((w) => m[1].toLowerCase().includes(w) || m[0].includes(w))) items.push({ id: m[0], nom: m[1], carbu: m[2], conso: m[3], src: "Liste Rentable" });
-      for (const x of rechercheRes || []) items.push(x);
+      for (const m of voiture ? MODELES : MODELES_SCOOTER) if (mots.every((w) => m[1].toLowerCase().includes(w) || m[0].includes(w))) items.push({ id: m[0], nom: m[1], carbu: m[2], conso: m[3], src: "Liste Rentable" });
+      if (voiture) for (const x of rechercheRes || []) items.push(x);
     }
     res.replaceChildren(
       ...items.slice(0, 12).map((m) => h("button", { class: "res-b", onclick: () => choisir(m) },
@@ -289,21 +283,24 @@ function blocVoiture(assistantMode) {
   }
   remplir();
   return h("div", { class: "card" },
-    h("p", { class: "voiture-act" }, h("span", { class: "muted" }, "Voiture choisie"), h("br"), h("strong", {}, v.nom || "Aucune"),
-      h("br"), h("span", { class: "num" }, CARBURANTS[v.carbu] + " · " + nb(v.conso, 1) + " " + unite("voiture", R()) + " en ville")),
+    h("p", { class: "voiture-act" }, h("span", { class: "muted" }, voiture ? "Voiture choisie" : "Scooter choisi"), h("br"), h("strong", {}, v.nom || "Aucun"),
+      h("br"), h("span", { class: "num" }, CARBURANTS[v.carbu] + " · " + nb(v.conso, 1) + " " + unite(veh, R()) + " en ville")),
     h("label", { class: "reg" }, h("span", {}, "Changer de modèle"), h("span", { class: "champ-i" }, champ)),
     res,
-    note("Recherche dans une liste de modèles courants (anciens compris) et dans la base officielle ADEME des voitures vendues aujourd'hui. Les chiffres sont des consommations en ville : remplace-les par celle de ton ordinateur de bord si tu la connais."),
-    champReglage(v, "conso", "Je connais ma consommation", unite("voiture", R()), () => { v.modele = "perso"; }),
+    note(voiture ? "Recherche dans une liste de modèles courants (anciens compris) et dans la base officielle ADEME des voitures vendues aujourd'hui. Les chiffres sont des consommations en ville : remplace-les par celle de ton ordinateur de bord si tu la connais."
+      : "Choisis dans la liste ou tape ta consommation. Les chiffres sont des estimations en ville."),
+    h("label", { class: "reg" }, h("span", {}, "Énergie"), h("select", { onchange: (e) => { v.carbu = e.target.value; sauver(); if (v.carbu !== "electrique") majPrixCarburant(true, veh); afficher(); } },
+      Object.entries(CARBURANTS).filter(([k]) => voiture || ["essence", "electrique"].includes(k)).map(([k, lib]) => h("option", { value: k, selected: v.carbu === k }, lib)))),
+    champReglage(v, "conso", "Je connais ma consommation", unite(veh, R()), () => { v.modele = "perso"; v.nom = (voiture ? "Ma voiture" : "Mon scooter") + " (" + nb(v.conso, 1) + " " + (v.carbu === "electrique" ? "kWh" : "L") + ")"; }),
     v.carbu === "electrique" ? champReglage(v, "prixKwh", "Prix de la recharge", "€/kWh")
       : h("div", {}, champReglage(v, "prixL", "Prix du " + (v.carbu === "diesel" ? "gazole" : "carburant"), "€/L"),
-        h("button", { class: "btn", onclick: () => majPrixCarburant(false) }, "Prendre le prix du jour à Lille")),
+        h("button", { class: "btn", onclick: () => majPrixCarburant(false, veh) }, "Prendre le prix du jour à Lille")),
     assistantMode ? null : champReglage(v, "usure", "Usure (pneus, freins, vidange, décote)", "€/km"),
-    assistantMode ? null : champReglage(v, "fixe", "Assurance pro, licence, téléphone", "€/mois"));
+    champReglage(v, "fixe", "Assurance pro, licence, téléphone" + (veh === "scooter" ? ", location" : ""), "€/mois"));
 
   async function lancerRecherche() {
     const q = rechercheTexte.trim();
-    if (q.length < 3) { rechercheRes = null; rechercheEtat = ""; remplir(); return; }
+    if (!voiture || q.length < 3) { rechercheRes = null; rechercheEtat = ""; remplir(); return; }
     rechercheEtat = "Recherche dans la base ADEME…"; remplir();
     try { rechercheRes = await chercherAdeme(q); rechercheEtat = ""; }
     catch (e) { rechercheRes = []; rechercheEtat = "Base ADEME indisponible (réseau ?) : seule la liste intégrée est affichée."; }
@@ -334,13 +331,13 @@ function ecranAccueil() {
     const n = netSoiree(s, st, Date.now()), pause = enPause(s);
     bloc.push(h("section", { class: "online" + (pause ? " pause" : "") },
       h("p", { class: "online-k" }, h("span", { class: "dot" }), pause ? "En pause" : "En ligne", " · depuis " + heure(s.debut) + " · " + duree(n.minutes)),
-      h("p", { class: "online-s" }, pause ? "La bulle peut rester cachée : triple-clic sur le bouton latéral." : "Bulle affichée ? Touche-la sur chaque offre Uber. Sinon : triple-clic sur le bouton latéral."),
+      h("p", { class: "online-s" }, pause ? "Tu peux cacher la bulle : ton icône « Bulle » ou triple-clic sur le bouton latéral." : "Bulle affichée ? Touche-la sur chaque offre Uber. Sinon : ton icône « Bulle » ou triple-clic sur le bouton latéral."),
       h("div", { class: "actions" },
         h("button", { class: "btn", onclick: () => { if (pause) s.pauses.find((p) => !p.fin).fin = Date.now(); else s.pauses.push({ debut: Date.now(), fin: null }); sauver(); afficher(); } }, pause ? "Reprendre" : "Pause"),
         h("button", { class: "btn ko", onclick: horsLigne }, "Passer hors ligne"))));
   } else {
     bloc.push(h("button", { class: "btn big go", onclick: enLigne }, "Passer en ligne"),
-      note("Démarre le chrono de ta soirée. Ensuite, triple-clic sur le bouton latéral : la bulle apparaît par-dessus Uber."));
+      note("Démarre le chrono de ta soirée. Ensuite, touche ton icône « Bulle » (ou triple-clic sur le bouton latéral) : la bulle apparaît par-dessus Uber."));
   }
 
   // Le moment
@@ -386,7 +383,7 @@ function enLigne() {
   if (enCours()) return;
   data.sessions.push({ id: uid(), veh: data.veh, debut: Date.now(), fin: null, pauses: [], gains: 0, km: 0 });
   sauver(); afficher();
-  toast("En ligne. Triple-clic sur le bouton latéral pour afficher la bulle.");
+  toast("En ligne. Affiche la bulle : ton icône « Bulle » ou triple-clic sur le bouton latéral.");
 }
 function horsLigne() {
   const s = enCours(); if (!s) return;
@@ -405,7 +402,7 @@ function horsLigne() {
         s.gains = g > 0 && g < 2000 ? g : 0; s.km = k > 0 && k < 1000 ? k : 0;
         if (!s.gains && s.fin - s.debut < 2 * 60000) data.sessions = data.sessions.filter((x) => x !== s);
         sauver(); feuille.close(); onglet = "historique"; afficher();
-        toast("Hors ligne. Pense à cacher la bulle : triple-clic sur le bouton latéral.");
+        toast("Hors ligne. Cache la bulle : ton icône « Bulle » ou triple-clic sur le bouton latéral.");
       } }, "Hors ligne"))));
   feuille.showModal();
 }
@@ -415,6 +412,17 @@ function cfgBulle() {
   const st = R(), veh = data.veh;
   return { v: veh, u: st.urssaf, ck: Math.round(coutKm(veh, st) * 1000) / 1000, s: st.S, f: Math.round((1 + st.marge / 100) * 100) / 100,
     pkm: st.regles[veh], kmax: st.regles.kmax, pmin: st.regles.pmin };
+}
+// Réglages contenus dans une adresse de bulle (pour savoir si celle du raccourci est encore bonne).
+function cfgDepuisAdresse(adr) {
+  try { const q = new URLSearchParams(String(adr).split("#")[1] || ""); const n = (k) => (q.has(k) ? parseFloat(q.get(k)) : null);
+    return { v: q.get("v"), u: n("u"), ck: n("ck"), s: n("s"), f: n("f"), pkm: n("pkm"), kmax: n("kmax"), pmin: n("pmin") }; } catch (e) { return null; }
+}
+// L'adresse copiée reste bonne si seul le prix du carburant a un peu bougé (moins de 2 centimes par km).
+function bulleAJour(adr) {
+  const a = data.bulleCfg, b = cfgDepuisAdresse(adr);
+  if (!a || !b) return false;
+  return a.v === b.v && a.u === b.u && a.s === b.s && a.f === b.f && a.pkm === b.pkm && a.kmax === b.kmax && a.pmin === b.pmin && Math.abs((a.ck || 0) - (b.ck || 0)) <= 0.02;
 }
 function adresseBulle() {
   const c = cfgBulle(), rg = R().regles, veh = data.veh;
@@ -427,7 +435,7 @@ function adresseBulle() {
 }
 let saisieOuverte = false, saisie = { p: "", km: "", min: "" };
 function ecranBulle() {
-  const st = R(), adr = adresseBulle(), aJour = data.bulleCopiee === adr, c = cfgBulle();
+  const st = R(), adr = adresseBulle(), aJour = bulleAJour(adr), c = cfgBulle();
   const etapes = [
     ["Avant de commencer", "Touche « Copier l'adresse » ci-dessus. Elle reste en mémoire pendant que tu crées le raccourci."],
     ["Créer le raccourci", "Ouvre l'appli Raccourcis. En bas, onglet « Raccourcis ». Touche + en haut à droite. Touche le titre « Nouveau raccourci » tout en haut › Renommer › tape Rentable › OK."],
@@ -439,6 +447,7 @@ function ecranBulle() {
     ["Premier essai", "Touche le raccourci Rentable dans la liste. iOS demande des autorisations : touche « Toujours autoriser » à chaque fois. Le verdict dira « Offre non lue » (il a lu l'écran de Raccourcis) : c'est normal, ça marche."],
     ["Brancher la bulle", "Réglages de l'iPhone › Accessibilité › Toucher › AssistiveTouch › active AssistiveTouch : une bulle grise apparaît. Dans le même écran, « Actions personnalisées » › « Simple toucher » › descends jusqu'à « Raccourcis » › choisis Rentable."],
     ["Mode en ligne", "Réglages › Accessibilité › tout en bas « Raccourci Accessibilité » › coche AssistiveTouch. Désormais : triple-clic sur le bouton latéral = bulle affichée (en ligne) ou cachée (hors ligne)."],
+    ["Bouton sur l'écran d'accueil", "Raccourcis › + › nomme-le Bulle › action « Définir AssistiveTouch » › touche « Activer » et choisis « Basculer ». Puis touche le nom en haut › « Ajouter à l'écran d'accueil ». Un toucher sur l'icône = bulle affichée ou cachée."],
   ];
 
   return h("main", { class: "screen" },
@@ -451,8 +460,8 @@ function ecranBulle() {
       ligne("Marge bouchons et attente resto", "+ " + nb(st.marge, 0) + " %"),
       ligne("Règles : €/km mini · km maxi · prix mini", nb(st.regles[c.v], 2) + " · " + nb(st.regles.kmax, 0) + " km · " + eur(st.regles.pmin, 0)),
       h("p", { class: "code" }, adr),
-      h("button", { class: "btn go", onclick: async () => { if (await copier(adr)) { data.bulleCopiee = adr; sauver(); afficher(); } } }, "Copier l'adresse"),
-      data.bulleCopiee && !aJour ? h("p", { class: "alerte" }, "Tu as changé de véhicule ou de réglages : copie l'adresse, puis dans le raccourci, 4e bloc, remplace le texte bleu avant « Texte d'URL encodée »." ) : null,
+      h("button", { class: "btn go", onclick: async () => { if (await copier(adr)) { data.bulleCopiee = adr; data.bulleCfg = cfgDepuisAdresse(adr); sauver(); afficher(); } } }, "Copier l'adresse"),
+      data.bulleCfg && !aJour ? h("p", { class: "alerte" }, "Tu as changé de véhicule ou de réglages : copie l'adresse, puis dans le raccourci, 4e bloc, remplace le texte bleu avant « Texte d'URL encodée »." ) : null,
       h("button", { class: "btn", onclick: () => { location.href = adr + encodeURIComponent("Livraison\n7,20 €\n22 min (5,1 km) au total\nBurger King"); } }, "Voir un exemple de verdict")),
     carte(h("h2", {}, "Installer la bulle (une seule fois, 10 min)"),
       h("ol", { class: "etapes" }, etapes.map(([t, d]) => h("li", {}, h("strong", {}, t), h("br"), h("span", { class: "muted" }, d))))),
@@ -541,8 +550,8 @@ function modifierSoiree(s) {
 function ecranReglages() {
   const st = R(), veh = data.veh;
   const blocs = [h("h1", { class: "titre" }, "Réglages")];
-  if (veh === "voiture") blocs.push(h("h2", { class: "sous" }, "Voiture"), blocVoiture(false),
-    h("p", { class: "alerte" }, "Livrer en voiture exige une licence de transport. Sans elle : jusqu'à 15 000 € d'amende."));
+  if (MOTORISES.includes(veh)) blocs.push(h("h2", { class: "sous" }, VEHICULES[veh]), blocMoteur(veh, false),
+    h("p", { class: "alerte" }, "Livrer en " + VEHICULES[veh].toLowerCase() + " exige une licence de transport. Sans elle : jusqu'à 15 000 € d'amende."));
   if (veh === "vae") blocs.push(carte(h("h2", {}, "Vélo électrique"),
     champReglage(st.vae, "fixe", "Location, assurance, téléphone", "€/mois"), champReglage(st.vae, "usure", "Usure", "€/km"),
     champReglage(st.vae, "kwh", "Consommation", "kWh/100 km"), champReglage(st.vae, "prixKwh", "Prix de l'électricité", "€/kWh")));
@@ -561,7 +570,7 @@ function ecranReglages() {
     champReglage(st.regles, veh, "€ par km minimum (" + VEHICULES[veh].toLowerCase() + ")", "€/km"),
     champReglage(st.regles, "kmax", "Distance maximum", "km"),
     champReglage(st.regles, "pmin", "Prix minimum d'une offre", "€"),
-    note("Repères de la recherche : 1,50 €/km en vélo électrique, 1,70 en vélo, 1,80 en voiture.")));
+    note("Repères de la recherche : 1,50 €/km en vélo électrique, 1,70 en vélo, 1,30 en scooter, 1,80 en voiture.")));
   blocs.push(carte(h("h2", {}, "Sauvegarde"),
     note(data.dernierExport ? "Dernière sauvegarde : " + dateCourte(data.dernierExport) + "." : "Aucune sauvegarde pour l'instant. Sur iPhone, les données d'une appli de l'écran d'accueil peuvent parfois être effacées."),
     h("div", { class: "actions" }, h("button", { class: "btn", onclick: exporterJSON }, "Sauvegarder"), h("button", { class: "btn", onclick: () => fichierImport.click() }, "Restaurer")),
@@ -617,7 +626,7 @@ function toast(t) {
 const ECRANS = { accueil: ecranAccueil, bulle: ecranBulle, historique: ecranHistorique, reglages: ecranReglages };
 afficher();
 chargerMeteo();
-if (data.pret && R().voiture.carbu !== "electrique" && Date.now() - (R().voiture.prixDate || 0) > 24 * 3600000) majPrixCarburant(true);
+for (const veh of MOTORISES) { const v = R()[veh]; if (data.pret && (data.veh === veh || veh === "voiture") && v.carbu !== "electrique" && Date.now() - (v.prixDate || 0) > 24 * 3600000) majPrixCarburant(true, veh); }
 if (!sauvegardeOk) toast("Attention : impossible d'enregistrer sur ce téléphone.");
 if (data.sessions.length >= 3 && Date.now() - data.dernierExport > 7 * 86400000) setTimeout(() => toast("Pense à sauvegarder tes données (Réglages › Sauvegarder)."), 1500);
 

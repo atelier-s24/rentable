@@ -72,5 +72,31 @@ same("prix sous 4 € → LIMITE", r2.verdict, "lim");
 // Total affiché avec ses morceaux (format des offres VTC) : on garde le total.
 const t4 = C.lireTexteOffre("16,58 €\n5.2 km\n7 min (1.5 km)\nCourse de 3.7 km");
 egal("total + morceaux", t4.km, 5.2);
+// Formats d'offre : heures, mètres, pourboire.
+const t5 = C.lireTexteOffre("14,90 €\nInclut 3,00 € de pourboire estimé\n1 h 05 min (12,4 km) au total");
+egal("heures → min", t5.min, 65); egal("heures km", t5.km, 12.4); egal("prix avec pourboire", t5.p, 14.90); egal("pourboire lu", t5.pourboire, 3);
+const t6 = C.lireTexteOffre("4,20 €\nRécupération 800 m\nLivraison 1,6 km\n11 min");
+egal("mètres additionnés", t6.km, 2.4); egal("mètres prix", t6.p, 4.2);
+// Pourboire : 8 € dont 3 € de pourboire, verdict sans pourboire plus bas.
+const vp = C.verdictBulle(8, 3, 15, { v: "voiture", u: 21.2, ck: 0.23, s: 10, f: 1, pourboire: 3 });
+same("pourboire : verdict sans", vp.verdictSans !== undefined, true);
+egal("pourboire : net sans", vp.Nsans, 5 * 0.788 - 0.23 * 3);
+// Retour à vide : 60 % de la distance, à la vitesse du véhicule, non payé.
+const vr = C.verdictBulle(8, 5, 15, { v: "voiture", u: 21.2, ck: 0.23, s: 10, f: 1, retour: true });
+egal("retour km", vr.kmRetour, 3); egal("retour min", vr.minRetour, 10); egal("retour net", vr.N, 8 * 0.788 - 0.23 * 8);
+// Scooter : 3 L/100 à 1,90 € + 0,06 €/km.
+egal("coût km scooter", C.coutKm("scooter", st), 3 * 1.9 / 100 + 0.06);
+same("règle scooter", C.REGLES_DEFAUT.scooter, 1.3);
+// Énergies ADEME.
+same("ADEME diesel hybride", C.energieAdeme("GAZ+ELEC HNR").carbu, "diesel");
+same("ADEME GPL", C.energieAdeme("ESS+G.P.L.").carbu, "gpl");
+same("ADEME hybride essence", C.energieAdeme("ESS+ELEC HNR").carbu, "hybride");
+same("ADEME rechargeable", C.energieAdeme("ELEC+ESSENC HR").rech, true);
+same("ADEME électrique", C.energieAdeme("ELECTRIC").carbu, "electrique");
+same("ADEME éthanol", C.energieAdeme("SUPERETHANOL").carbu, "e85");
+same("ADEME gazole", C.energieAdeme("GAZOLE").carbu, "diesel");
+same("ADEME essence", C.energieAdeme("ESSENCE").carbu, "essence");
+// Chaque véhicule a ses réglages, son coût et sa règle.
+for (const v of Object.keys(C.VEHICULES)) { same("coût " + v, C.coutKm(v, st) > 0, true); same("règle " + v, C.REGLES_DEFAUT[v] > 0, true); same("km/h " + v, C.KM_PAR_HEURE[v] > 0, true); }
 console.log(ok + " tests réussis, " + ko + " échec(s)");
 process.exit(ko ? 1 : 0);

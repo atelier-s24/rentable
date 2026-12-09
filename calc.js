@@ -23,8 +23,11 @@ const PROFIL_HEURE = [0.85, 0.45, 0.25, 0.2, 0.2, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5
 // Selon le jour (0 = dimanche). Supposition : week-end meilleur (attente Uber 12,3 min contre 14,9 en semaine).
 const PROFIL_JOUR = [1.15, 0.85, 0.85, 0.95, 1.0, 1.15, 1.1];
 
-const VEHICULES = { velo: "Vélo", vae: "Vélo électrique", voiture: "Voiture" };
-const VEHICULES_COURT = { velo: "Vélo", vae: "Vélo élec.", voiture: "Voiture" };
+const VEHICULES = { velo: "Vélo", vae: "Vélo électrique", scooter: "Scooter", voiture: "Voiture" };
+const VEHICULES_COURT = { velo: "Vélo", vae: "Vélo élec.", scooter: "Scooter", voiture: "Voiture" };
+const MOTORISES = ["scooter", "voiture"];
+// Vitesse moyenne en ville par défaut (km/h), pour estimer un retour à vide.
+const VITESSES = { velo: 13, vae: 16, scooter: 22, voiture: 18 };
 
 const REGLAGES_DEFAUT = {
   urssaf: 21.2,        // % du chiffre d'affaires (micro-entreprise, livraison)
@@ -35,8 +38,9 @@ const REGLAGES_DEFAUT = {
   domicile: "centre",
   velo: { usure: 0.04, fixe: 40, vitesse: 13 },
   vae: { usure: 0.06, kwh: 1.2, prixKwh: 0.25, fixe: 130, vitesse: 16 },
+  scooter: { modele: "sc125", nom: "Scooter 125 cm³", carbu: "essence", conso: 3.0, prixL: 1.90, prixKwh: 0.25, usure: 0.06, fixe: 250, vitesse: 22, prixDate: 0 },
   voiture: { modele: "clio4-dci90", nom: "Renault Clio IV 1.5 dCi 90", carbu: "diesel", conso: 5.5, prixL: 2.00, prixKwh: 0.30, usure: 0.12, fixe: 100, vitesse: 18, prixDate: 0 },
-  regles: { velo: 1.7, vae: 1.5, voiture: 1.8, kmax: 10, pmin: 4 }, // € par km minimum, km maximum, prix minimum
+  regles: { velo: 1.7, vae: 1.5, scooter: 1.3, voiture: 1.8, kmax: 10, pmin: 4 }, // € par km minimum, km maximum, prix minimum
   marge: 20,          // % ajoutés à la durée annoncée par Uber (bouchons, attente au restaurant) : supposition, réglable
 };
 
@@ -82,6 +86,20 @@ const MODELES = [
   ["fiat500", "Fiat 500 1.2", "essence", 6.6],
   ["i20-crdi", "Hyundai i20 1.1 / 1.4 CRDi", "diesel", 5.4],
 ];
+// Scooters courants chez les livreurs : estimations en ville, à remplacer par ta conso réelle.
+const MODELES_SCOOTER = [
+  ["sc50", "Scooter 50 cm³", "essence", 3.0],
+  ["sc125", "Scooter 125 cm³", "essence", 3.0],
+  ["pcx125", "Honda PCX 125", "essence", 2.3],
+  ["nmax125", "Yamaha NMAX 125", "essence", 2.4],
+  ["sym-sym", "Sym Symphony 125", "essence", 2.6],
+  ["kymco-agility", "Kymco Agility 50 / 125", "essence", 2.8],
+  ["piaggio-liberty", "Piaggio Liberty 50 / 125", "essence", 2.7],
+  ["peugeot-kisbee", "Peugeot Kisbee 50", "essence", 2.6],
+  ["niu", "Niu N1S / NQi (électrique)", "electrique", 3.5],
+  ["silence-s01", "Silence S01 (électrique)", "electrique", 6.0],
+  ["yadea", "Yadea G5 (électrique)", "electrique", 3.8],
+];
 const CARBURANTS = { essence: "Essence (SP95-E10)", diesel: "Diesel (gazole)", hybride: "Hybride essence", gpl: "GPL", e85: "Éthanol E85", electrique: "Électrique" };
 
 // Zones de Lille et alentours (25 km max). Ce sont des suppositions : aucune donnée publique par quartier.
@@ -105,7 +123,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 function coutKm(veh, st) {
   if (veh === "velo") return st.velo.usure;
   if (veh === "vae") return st.vae.usure + (st.vae.kwh * st.vae.prixKwh) / 100;
-  const v = st.voiture;
+  const v = st[veh] || st.voiture;
   const energie = v.carbu === "electrique" ? (v.conso * v.prixKwh) / 100 : (v.conso * v.prixL) / 100;
   return energie + v.usure;
 }
@@ -135,6 +153,18 @@ function evaluer(o, veh, st, facteur) {
     garantie: (UBER.garantie * minCorr) / 60,
     horsPerimetre: kmTot > PERIMETRE_KM,
   };
+}
+
+// Types d'énergie de la base ADEME (ESSENCE, GAZOLE, GAZ+ELEC HNR, ESS+ELEC HNR, ELEC+ESSENC HR, ELEC+GAZOLE HR, ELECTRIC, SUPERETHANOL, ESS+G.P.L.).
+function energieAdeme(e) {
+  const s = String(e || "").toUpperCase().replace(/\./g, "");
+  const rech = /\bHR\b/.test(s);
+  if (s.includes("ELEC") && !s.includes("ESS") && !s.includes("GAZ")) return { carbu: "electrique", rech: false, hyb: false };
+  if (s.includes("GAZOLE") || s.startsWith("GAZ")) return { carbu: "diesel", rech, hyb: s.includes("ELEC") };
+  if (s.includes("GPL")) return { carbu: "gpl", rech: false, hyb: false };
+  if (s.includes("ETHANOL") || s.includes("E85")) return { carbu: "e85", rech: false, hyb: false };
+  if (s.includes("ELEC")) return { carbu: "hybride", rech, hyb: true };
+  return { carbu: "essence", rech: false, hyb: false };
 }
 
 // Prix minimum pour qu'une offre soit RENTABLE, selon la distance et la durée.
@@ -168,7 +198,7 @@ function minutesConnecte(s, maintenant) {
 }
 
 // Km parcourus par heure connectée, quand tu ne donnes pas ton compteur (supposition).
-const KM_PAR_HEURE = { velo: 8, vae: 10, voiture: 12 };
+const KM_PAR_HEURE = { velo: 8, vae: 10, scooter: 14, voiture: 12 };
 
 // Net d'une soirée à partir de ce qu'Uber t'a versé (pourboires compris) et des km.
 function netSoiree(s, st, maintenant) {
@@ -213,7 +243,7 @@ function netParHeure(sessions, st, maintenant) {
 
 // Verdict rapide pour la bulle : u en %, ck en €/km, S en €/h, f = marge sur la durée annoncée (1,2 = +20 %).
 // Règles en plus du calcul horaire, comme les filtres des applis du marché (€/km minimum, distance maximum, prix minimum).
-const REGLES_DEFAUT = { velo: 1.7, vae: 1.5, voiture: 1.8, kmax: 10, pmin: 4 };
+const REGLES_DEFAUT = { velo: 1.7, vae: 1.5, scooter: 1.3, voiture: 1.8, kmax: 10, pmin: 4 };
 function verdictBulle(p, km, min, cfg) {
   if (!(p > 0 && km >= 0 && min > 0)) return null;
   const u = cfg.u / 100, f = cfg.f > 0 ? cfg.f : 1;
@@ -221,10 +251,13 @@ function verdictBulle(p, km, min, cfg) {
   const pkm = cfg.pkm > 0 ? cfg.pkm : REGLES_DEFAUT[veh];
   const kmax = cfg.kmax > 0 ? cfg.kmax : REGLES_DEFAUT.kmax;
   const pmin = cfg.pmin >= 0 && cfg.pmin != null ? cfg.pmin : REGLES_DEFAUT.pmin;
-  const T = min * f;
-  const N = p * (1 - u) - cfg.ck * km;
+  // Retour à vide (course qui t'emmène hors de ta zone) : environ la longueur de la livraison, non payée.
+  const kmRetour = cfg.retour ? Math.round(km * 0.6 * 10) / 10 : 0;
+  const minRetour = kmRetour ? (kmRetour / (VITESSES[veh] || 18)) * 60 : 0;
+  const T = min * f + minRetour;
+  const N = p * (1 - u) - cfg.ck * (km + kmRetour);
   const R = N / (T / 60);
-  const parKm = km > 0 ? p / km : null;
+  const parKm = km > 0 ? p / (km + kmRetour) : null;
   let niveau = R >= 1.5 * cfg.s ? 2 : R >= cfg.s ? 1 : 0;
   const raisons = [];
   if (R < cfg.s) raisons.push({ t: "Moins de " + cfg.s + " €/h", grave: true });
@@ -236,7 +269,15 @@ function verdictBulle(p, km, min, cfg) {
   if (regles.length) niveau = Math.max(0, niveau - 1);
   for (const r of regles) raisons.push({ t: r, grave: false });
   const verdict = ["ko", "lim", "ok"][niveau];
-  return { p, km, min, T, N, R, verdict, parKm, raisons, prixMini: Math.max(((1.5 * cfg.s * T) / 60 + cfg.ck * km) / (1 - u), pkm * km, pmin) };
+  const res = { p, km, min, T, N, R, verdict, parKm, raisons, kmRetour, minRetour,
+    prixMini: Math.max(((1.5 * cfg.s * T) / 60 + cfg.ck * (km + kmRetour)) / (1 - u), pkm * (km + kmRetour), pmin) };
+  // Pourboire annoncé mais pas garanti : verdict sans lui.
+  if (cfg.pourboire > 0 && cfg.pourboire < p) {
+    const sans = verdictBulle(p - cfg.pourboire, km, min, { ...cfg, pourboire: 0 });
+    res.pourboire = cfg.pourboire; res.verdictSans = sans.verdict; res.Nsans = sans.N;
+    if (sans.verdict !== verdict) raisons.push({ t: "Rentable seulement avec le pourboire", grave: false });
+  }
+  return res;
 }
 
 // Bilan d'une liste de sessions.
@@ -351,12 +392,19 @@ function zonesMaintenant(date, statsZones) {
 // Lecture d'un texte d'offre (capture lue par le raccourci iPhone). À vérifier à l'écran : c'est une lecture approximative.
 function lireTexteOffre(t) {
   const s = String(t || "").replace(/ | /g, " ");
-  const trouver = (re, mini, maxi) => [...s.matchAll(re)]
-    .map((m) => ({ v: parseFloat((m[1] || m[2]).replace(",", ".")), i: m.index, n: m[0].length }))
+  const trouver = (re, mini, maxi, conv) => [...s.matchAll(re)]
+    .map((m) => ({ v: conv ? conv(m) : parseFloat((m[1] || m[2]).replace(",", ".")), i: m.index, n: m[0].length }))
     .filter((x) => isFinite(x.v) && x.v > mini && x.v < maxi);
   const euros = trouver(/(\d{1,3}(?:[.,]\d{1,2})?)\s?€|€\s?(\d{1,3}(?:[.,]\d{1,2})?)/g, 0, 150);
-  const kms = trouver(/(\d{1,2}(?:[.,]\d{1,2})?)\s?km\b/gi, 0, 80);
-  const mins = trouver(/(\d{1,3})\s?(?:min|mn)\b/gi, 0, 240);
+  // Distances en km, ou en mètres pour les petits trajets (« 800 m »).
+  const kms = trouver(/(\d{1,2}(?:[.,]\d{1,2})?)\s?km\b/gi, 0, 80)
+    .concat(trouver(/(\d{2,4})\s?m\b(?!in)/gi, 0, 5, (m) => parseInt(m[1], 10) / 1000))
+    .sort((a, b) => a.i - b.i);
+  // Durées en minutes, ou « 1 h 05 » / « 1 h 05 min ».
+  const heuresMin = trouver(/(\d)\s?h\s?(\d{1,2})(?:\s?min)?\b/gi, 0, 300, (m) => parseInt(m[1], 10) * 60 + parseInt(m[2], 10));
+  const mins = trouver(/(\d{1,3})\s?(?:min|mn)\b/gi, 0, 240)
+    .filter((x) => !heuresMin.some((hh) => x.i >= hh.i && x.i < hh.i + hh.n))
+    .concat(heuresMin).sort((a, b) => a.i - b.i);
   const autour = (x, avant, apres) => s.slice(Math.max(0, x.i - avant), x.i + x.n + apres);
   // Une distance ou une durée « au total » gagne ; sinon la plus grande si elle vaut la somme des autres (total + morceaux) ; sinon la somme des morceaux.
   function total(liste) {
@@ -369,10 +417,13 @@ function lireTexteOffre(t) {
     return { v: Math.round(somme * 10) / 10, i: liste[0].i, n: 0, somme: true };
   }
   const km = total(kms), min = total(mins);
+  const ligneDe = (x) => s.slice(s.lastIndexOf("\n", x.i) + 1, (s.indexOf("\n", x.i) + 1 || s.length + 1) - 1);
+  // Pourboire annoncé : un montant sur une ligne qui parle de pourboire.
+  const pb = euros.find((x) => /pourboire/i.test(ligneDe(x)));
   // Prix : le montant le plus proche de la distance ou de la durée (la carte de l'offre),
   // pas les gains du jour affichés en haut d'Uber, ni un pourboire ou un bonus.
   const debutLigne = (x) => s.lastIndexOf("\n", x.i) + 1;
-  const candidats = euros.filter((x) => !/pourboire|bonus|inclu|dont|suppl|\+\s*$/i.test(s.slice(Math.max(debutLigne(x), x.i - 30), x.i)));
+  const candidats = euros.filter((x) => x !== pb && !/pourboire|bonus|inclu|dont|suppl|\+\s*$/i.test(s.slice(Math.max(debutLigne(x), x.i - 30), x.i)));
   const liste = candidats.length ? candidats : euros;
   const ancre = km ? km.i : min ? min.i : null;
   let p = null;
@@ -380,10 +431,11 @@ function lireTexteOffre(t) {
     if (ancre == null) p = Math.max(...liste.map((x) => x.v));
     else p = liste.slice().sort((a, b) => ((a.i <= ancre ? ancre - a.i : (a.i - ancre) * 1.5) - (b.i <= ancre ? ancre - b.i : (b.i - ancre) * 1.5)))[0].v;
   }
-  return { p, km: km ? km.v : null, min: min ? min.v : null, kmSomme: !!(km && km.somme) };
+  const pourboire = pb && p != null && pb.v < p ? pb.v : null;
+  return { p, km: km ? Math.round(km.v * 10) / 10 : null, min: min ? min.v : null, kmSomme: !!(km && km.somme), pourboire };
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { REGLES_DEFAUT, KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
+  module.exports = { energieAdeme, MOTORISES, VITESSES, MODELES_SCOOTER, REGLES_DEFAUT, KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
     coutKm, evaluer, prixMini, facteurDuree, minutesConnecte, bilan, statsParHeure, statsParZone, estimerMoment, zonesMaintenant, lireTexteOffre };
 }
