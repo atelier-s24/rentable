@@ -63,14 +63,24 @@ async function geocoder(adresse) {
   const cle = sansAccents(adresse).trim();
   const c = cacheGeo();
   if (c[cle]) return c[cle];
-  const urls = ["https://data.geopf.fr/geocodage/search?limit=1&lat=50.63&lon=3.06&q=", "https://api-adresse.data.gouv.fr/search/?limit=1&lat=50.63&lon=3.06&q="];
+  const urls = ["https://data.geopf.fr/geocodage/search?limit=5&lat=50.63&lon=3.06&q=", "https://api-adresse.data.gouv.fr/search/?limit=5&lat=50.63&lon=3.06&q="];
+  // Un code postal mal lu fait parfois répondre une autre rue : 2e essai sans le code postal.
+  const essais = [adresse];
+  const sansCp = adresse.replace(/\b59\d{3}\b\s*/g, "").replace(/,\s*,/g, ",").trim();
+  if (sansCp !== adresse) essais.push(/lille|,/i.test(sansCp) ? sansCp : sansCp + " Lille");
   for (const u of urls) {
     try {
-      const ctl = new AbortController(); const minuteur = setTimeout(() => ctl.abort(), 5000);
-      const r = await fetch(u + encodeURIComponent(adresse.slice(0, 180)), { signal: ctl.signal, referrerPolicy: "no-referrer" });
-      clearTimeout(minuteur);
-      if (!r.ok) continue;
-      const g = lireGeocodage(await r.json());
+      let g = null, repondu = false;
+      for (const a of essais) {
+        const ctl = new AbortController(); const minuteur = setTimeout(() => ctl.abort(), 5000);
+        const r = await fetch(u + encodeURIComponent(a.slice(0, 180)), { signal: ctl.signal, referrerPolicy: "no-referrer" });
+        clearTimeout(minuteur);
+        if (!r.ok) break;
+        repondu = true;
+        g = lireGeocodage(await r.json(), adresse);
+        if (g) break;
+      }
+      if (!repondu) continue;
       if (!g) return null;
       const c2 = cacheGeo(); const cles = Object.keys(c2); if (cles.length > 60) delete c2[cles[0]];
       c2[cle] = g; lsSet("rentable.geo", JSON.stringify(c2));

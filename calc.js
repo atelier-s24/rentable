@@ -558,12 +558,27 @@ function lienWaze(pt, adresse) {
   return null;
 }
 // Réponse du géocodeur public (Géoplateforme IGN / Base Adresse Nationale) → point + quartier.
-function lireGeocodage(j) {
-  const f = j && j.features && j.features[0];
-  if (!f || !f.geometry || !f.properties) return null;
+// Mots qui doivent se retrouver dans la réponse (« 15 rue Pierre Legrand » → pierre, legrand) :
+// le géocodeur renvoie parfois une autre rue au nom proche (vu en vrai : « Quai Géry Legrand »).
+const MOTS_VIDES = new Set(["de", "la", "du", "des", "le", "les", "l", "d", "et", "au", "aux", "en", "sur", "lez", "les", "bis", "ter", "lille"]);
+function motsRue(adresse) {
+  const rue = sansAccents(String(adresse || "").split(",")[0]).replace(/[^a-z0-9 ]/g, " ");
+  const voies = new RegExp("^(?:" + VOIES.replace(/\\\./g, "").replace(/\[ée\]/g, "e") + ")$");
+  return rue.split(" ").filter((m) => m.length >= 3 && !/^\d/.test(m) && !MOTS_VIDES.has(m) && !voies.test(m) && !/^59\d{3}$/.test(m));
+}
+function lireGeocodage(j, demande) {
+  const mots = demande ? motsRue(demande) : [];
+  const ok = (f) => {
+    if (!f || !f.geometry || !f.properties || !(f.properties.score >= 0.45)) return false;
+    const [lon, lat] = f.geometry.coordinates;
+    if (distanceKm({ lat, lon }, GRAND_PLACE) > 30) return false;
+    const lab = " " + sansAccents(f.properties.label).replace(/[^a-z0-9 ]/g, " ") + " ";
+    return mots.every((m) => lab.includes(" " + m + " "));
+  };
+  const f = ((j && j.features) || []).find(ok);
+  if (!f) return null;
   const [lon, lat] = f.geometry.coordinates, p = f.properties;
   const pt = { lat, lon };
-  if (!(p.score >= 0.45) || distanceKm(pt, GRAND_PLACE) > 30) return null;
   const ancienne = p.oldcity && p.oldcity !== p.city ? p.oldcity : null;
   let q;
   const pareil = (a, b) => sansAccents(a).replace(/[^a-z0-9]/g, "") === sansAccents(b).replace(/[^a-z0-9]/g, "");
@@ -621,6 +636,6 @@ function lireTexteOffre(t) {
 
 if (typeof module !== "undefined") {
   module.exports = { energieAdeme, MOTORISES, VITESSES, MODELES_SCOOTER, REGLES_DEFAUT, KM_PAR_HEURE, netSoiree, bilanSoirees, netParHeure, verdictBulle, VEHICULES_COURT, UBER, KM_MOYEN, PROFIL_HEURE, PROFIL_JOUR, REGLAGES_DEFAUT, MODELES, ZONES, CARBURANTS, VEHICULES,
-    QUARTIERS, NOMS_LIEUX, GRAND_PLACE, distanceKm, quartierProche, quartierParId, quartierDansTexte, lireAdresses, lireTrajet, dansCentre, heurePointe, retourVers, lienWaze, lireGeocodage, sansAccents,
+    QUARTIERS, NOMS_LIEUX, GRAND_PLACE, distanceKm, quartierProche, quartierParId, quartierDansTexte, lireAdresses, lireTrajet, dansCentre, heurePointe, retourVers, lienWaze, lireGeocodage, motsRue, sansAccents,
     coutKm, evaluer, prixMini, facteurDuree, minutesConnecte, bilan, statsParHeure, statsParZone, estimerMoment, zonesMaintenant, lireTexteOffre };
 }

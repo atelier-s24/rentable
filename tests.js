@@ -237,5 +237,19 @@ same("midi semaine voiture : moins de courses/h qu'en l'absence de bouchons", mV
 const mVelo = C.estimerMoment(d(9, 12, 30), "velo", stM, null, null, 1);
 egal("vélo midi : pas de bouchons", mVelo.coursesH, 60 / (C.UBER.dureeMoy + mVelo.attente), 0.0001);
 same("dimanche midi voiture : pas de bouchons", Math.abs(mVoitDim.coursesH - 60 / (C.UBER.dureeMoy + mVoitDim.attente)) < 1e-9, true);
+
+// Le géocodeur peut répondre une autre rue au nom proche (cas réel du 9/12/2026) : refusée.
+const piege = { features: [
+  { properties: { label: "Quai Géry Legrand 59000 Lille", score: 0.51, city: "Lille", oldcity: "Lille" }, geometry: { coordinates: [3.034121, 50.638053] } },
+  { properties: { label: "Rue Pierre Legrand 59800 Lille", score: 0.48, city: "Lille", oldcity: "Lille" }, geometry: { coordinates: [3.0950218, 50.6313326] } }] };
+same("mauvaise rue écartée, bonne rue gardée", C.lireGeocodage(piege, "15 rue Pierre Legrand, 59000 Lille").quartier, "Fives");
+same("aucune rue qui colle", C.lireGeocodage({ features: [piege.features[0]] }, "15 rue Pierre Legrand, 59000 Lille"), null);
+same("sans demande : premier résultat", C.lireGeocodage(piege).quartier, "Bois-Blancs");
+same("Léon Gambetta colle à « rue Gambetta »", !!C.lireGeocodage({ features: [{ properties: { label: "32 Rue Léon Gambetta (Lille) 59000 Lille", score: 0.74, city: "Lille", oldcity: "Lille" }, geometry: { coordinates: [3.058674, 50.631174] } }] }, "32 rue Gambetta, 59000 Lille"), true);
+same("mots de rue Pierre Legrand", C.motsRue("15 rue Pierre Legrand, 59000 Lille").join(" "), "pierre legrand");
+same("mots av. République", C.motsRue("12 av. de la République, Lomme").join(" "), "republique");
+same("mots code postal seul", C.motsRue("59000 Lille").length, 0);
+same("mots rond-point", C.motsRue("Rond-point Thiers").includes("thiers"), true);
+same("mots bd", C.motsRue("Bd de la Liberté").join(" "), "liberte");
 console.log(ok + " tests réussis, " + ko + " échec(s)");
 process.exit(ko ? 1 : 0);
