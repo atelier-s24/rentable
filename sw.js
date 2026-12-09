@@ -1,7 +1,7 @@
 "use strict";
 // Change ce numéro à chaque nouvelle version pour que le téléphone récupère la mise à jour.
-const CACHE = "rentable-v2.0.1";
-const V = "2.0.1";
+const CACHE = "rentable-v2.0.2";
+const V = "2.0.2";
 const FILES = ["./", "index.html", "style.css?v=" + V, "calc.js?v=" + V, "app.js?v=" + V, "bulle.html", "bulle.js?v=" + V, "manifest.webmanifest",
                "logo-180.png", "logo-192.png", "logo-512.png"];
 

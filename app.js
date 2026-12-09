@@ -5,7 +5,7 @@
 //   de consommation des voitures (ADEME) sont demandés, sans rien envoyer de toi.
 // - Le texte n'est jamais injecté en HTML (éléments créés un par un).
 
-const VERSION = "2.0.1";
+const VERSION = "2.0.2";
 const KEY = "rentable.data";
 const LILLE = { lat: 50.6292, lon: 3.0573 };
 const BULLE_URL = new URL("bulle.html", location.href).href.split("#")[0].split("?")[0];
@@ -427,9 +427,9 @@ function ecranBulle() {
     ["Créer le raccourci", "Ouvre l'appli Raccourcis. En bas, onglet « Raccourcis ». Touche + en haut à droite. Touche le titre « Nouveau raccourci » tout en haut › Renommer › tape Rentable › OK."],
     ["Action 1 : la capture", "Touche la barre « Rechercher des actions » en bas, tape capture, touche « Prendre une capture d'écran ». Un bloc apparaît : rien à régler."],
     ["Action 2 : lire le texte", "Touche à nouveau la barre de recherche en bas, tape extraire, touche « Extraire le texte de l'image ». Le bloc affiche « Extraire le texte de Capture d'écran » : c'est bon, rien à changer."],
-    ["Action 3 : préparer le texte", "Recherche encoder, touche « Encoder en URL ». Le mot bleu dans le bloc doit être « Texte ». Sinon, touche le mot bleu et choisis « Texte »."],
-    ["Action 4 : l'adresse", "Recherche URL, touche l'action qui s'appelle simplement « URL ». Touche le champ gris du bloc, appui long › Coller : l'adresse finit par « &t= ». Laisse le curseur juste après « &t= », puis dans la barre au-dessus du clavier touche la variable « Texte encodé en URL » (le nom peut varier un peu selon iOS). Une petite bulle bleue s'ajoute au bout de l'adresse."],
-    ["Action 5 : afficher le verdict", "Recherche afficher la page, touche « Afficher la page web ». Le bloc affiche « Afficher la page web à URL » : rien à changer. Touche OK en haut à droite : le raccourci est enregistré."],
+    ["Action 3 : préparer le texte", "Recherche encoder, touche « Encoder en URL ». Le bloc affiche « URL Encoder Texte de l'image » : c'est bon. Sinon, touche le mot bleu et choisis le texte de l'image."],
+    ["Action 4 : l'adresse", "Recherche URL, touche l'action qui s'appelle simplement « URL ». Touche le champ gris du bloc, appui long › Coller : l'adresse finit par « &t= ». Touche juste après « &t= » (pas sur le +, qui ajoute une 2e adresse). Dans la barre au-dessus du clavier, touche la variable qui vient du bloc « URL Encoder » (sinon : « Sélectionner une variable », puis touche le 3e bloc). Une petite bulle bleue doit être collée au bout de l'adresse."],
+    ["Action 5 : afficher le verdict", "Recherche afficher, touche « Afficher la vue web » (ou « Afficher la page web » selon iOS). Le bloc affiche « … à URL » : rien à changer. Reviens en arrière (flèche en haut à gauche) : le raccourci est enregistré."],
     ["Premier essai", "Touche le raccourci Rentable dans la liste. iOS demande des autorisations : touche « Toujours autoriser » à chaque fois. Le verdict dira « Offre non lue » (il a lu l'écran de Raccourcis) : c'est normal, ça marche."],
     ["Brancher la bulle", "Réglages de l'iPhone › Accessibilité › Toucher › AssistiveTouch › active AssistiveTouch : une bulle grise apparaît. Dans le même écran, « Actions personnalisées » › « Simple toucher » › descends jusqu'à « Raccourcis » › choisis Rentable."],
     ["Mode en ligne", "Réglages › Accessibilité › tout en bas « Raccourci Accessibilité » › coche AssistiveTouch. Désormais : triple-clic sur le bouton latéral = bulle affichée (en ligne) ou cachée (hors ligne)."],
